@@ -46,7 +46,7 @@ Maintaining the resilience of TCP connections against Deep Packet Inspection (DP
 **Current State**:  
 Active Research & PoC 🦀  
 Despite its `Proof of Concept` status, the tool is fully functional and ready for use.  
-Key traffic manipulation mechanisms are already implemented and operate stably in the target environment. However, the architecture and individual components are still undergoing active development and optimization. The current iteration is moving towards a Hexagonal Architecture (Ports & Adapters).
+Key traffic manipulation mechanisms are already implemented and operate stably in the target environment. However, the architecture and individual components are still undergoing active development and optimization.
 
 **Disclaimer**:  
 This software was developed as part of a Master's thesis and is strictly for research purposes.  
