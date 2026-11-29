@@ -26,41 +26,68 @@ mod tls;
 
 struct AppState {
     settings: Settings,
-    resolver: DnsResolver,
+    dns_resolver: DnsResolver,
+}
+
+pub struct TargetAddr {
+    pub host: String,
+    pub port: u16,
+}
+
+impl TargetAddr {
+    #[must_use]
+    pub fn as_tuple(&self) -> (&str, u16) {
+        (&self.host, self.port)
+    }
 }
 
 pub enum ProxyTarget {
-    Https { host: String },
-    Http { host: String },
+    /// TCP-туннель через метод CONNECT (HTTPS, WSS и др)
+    Tunnel(TargetAddr),
+    /// Обычный HTTP
+    Http(TargetAddr),
+}
+
+impl ProxyTarget {
+    #[must_use]
+    pub fn addr(&self) -> &TargetAddr {
+        match self {
+            Self::Tunnel(addr) | Self::Http(addr) => addr,
+        }
+    }
+
+    #[must_use]
+    pub fn is_tunnel(&self) -> bool {
+        matches!(self, Self::Tunnel(_))
+    }
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let settings = Settings::new()?;
+    let cli_args = settings.args.clone();
+    let engine_config = &settings.engine;
 
-    let args = settings.args.clone();
-    let engine = &settings.engine;
-    let max_conns = engine.max_concurrent_connections;
-    let session_duration = Duration::from_secs(engine.max_session_duration_secs);
-    let shutdown_timeout = Duration::from_secs(engine.shutdown_grace_period_secs);
+    let max_connections = engine_config.max_concurrent_connections;
+    let session_duration = Duration::from_secs(engine_config.max_session_duration_secs);
+    let shutdown_timeout = Duration::from_secs(engine_config.shutdown_grace_period_secs);
 
-    init_logger(&args.log_level);
+    init_logger(&cli_args.log_level);
 
-    display_app_info(&args);
+    display_app_info(&cli_args);
 
-    NetworkManager::set_proxy_mode(&args, true)?;
+    NetworkManager::set_proxy_mode(&cli_args, true)?;
 
-    let resolver = DnsResolver::new(&args.dns_mode, &args.dns_qtype, &args.dns_provider);
+    let dns_resolver = DnsResolver::new(&cli_args.dns_mode, &cli_args.dns_qtype, &cli_args.dns_provider);
 
-    let app_state = Arc::new(AppState { settings, resolver });
-
-    let addr = format!("{}:{}", &app_state.settings.args.ip, &app_state.settings.args.port);
+    let addr = format!("{}:{}", cli_args.ip, cli_args.port);
     let listener = TcpListener::bind(addr).await?;
-    info!("Listener is running on port: {}", &app_state.settings.args.port);
+    info!("Listener is running on port: {}", cli_args.port);
+
+    let app_state = Arc::new(AppState { settings, dns_resolver });
 
     // Ограничение количества одновременных соединений (чтоб не исчерпать файловые дескрипторы)
-    let semaphore = Arc::new(Semaphore::new(max_conns));
-
+    let connection_pool = Arc::new(Semaphore::new(max_connections));
     let cancel_token = CancellationToken::new();
     let ctrl_c_token = cancel_token.clone();
 
@@ -89,7 +116,7 @@ async fn main() -> anyhow::Result<()> {
         let permit = tokio::select! {
             biased;
             () = cancel_token.cancelled() => break,
-            p = semaphore.clone().acquire_owned() => p.expect("Semaphore closed"),
+            maybe_permit = connection_pool.clone().acquire_owned() => maybe_permit.expect("Semaphore closed"),
         };
 
         let state_clone = Arc::clone(&app_state);
@@ -112,19 +139,21 @@ async fn main() -> anyhow::Result<()> {
     }
 
     info!("Waiting for all connections to close...");
-    let max_concurrent_conn = u32::try_from(max_conns)?;
-    let shutdown_wait = semaphore.acquire_many(max_concurrent_conn);
+    let max_concurrent_conn = u32::try_from(max_connections)?;
+    let shutdown_wait = connection_pool.acquire_many(max_concurrent_conn);
+
     if tokio::time::timeout(shutdown_timeout, shutdown_wait).await.is_err() {
         warn!("Shutdown timed out, forcing exit...");
     }
-    info!("All connections closed. Shutdown complete.");
 
-    NetworkManager::set_proxy_mode(&args, false)?;
+    info!("All connections closed. Shutdown complete!");
+
+    NetworkManager::set_proxy_mode(&cli_args, false)?;
 
     Ok(())
 }
 
-/// Настройка Log-Level и инициализация Logger
+/// Настройка уровня логгирования и инициализация Logger
 fn init_logger(log_level: &LogLevel) {
     let level = match log_level {
         LogLevel::Off => LevelFilter::Off,
@@ -135,7 +164,7 @@ fn init_logger(log_level: &LogLevel) {
         LogLevel::Trace => LevelFilter::Trace,
     };
     Builder::new()
-        .filter_level(LevelFilter::Info) // Для зависимостей/крейтов
+        .filter_level(LevelFilter::Info) // Для dependency
         .filter_module("omoikane", level)
         .init();
 }

@@ -1,26 +1,27 @@
 use crate::http::HttpMangler;
 use crate::rand::SmallRng;
 use crate::settings::HttpSplitMode;
-use crate::{AppState, ProxyTarget};
+use crate::{AppState, ProxyTarget, TargetAddr};
 use crate::{dns::DnsError, settings::TlsSplitMode, tls::TlsMangler};
 use log::{debug, trace};
+use std::io::Error;
 use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
+use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, copy_bidirectional};
 use tokio::net::TcpStream;
+use tokio::time::error::Elapsed;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
-
-use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum ProxyError {
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] Error),
 
     #[error("Timeout")]
-    Timeout(#[from] tokio::time::error::Elapsed),
+    Timeout(#[from] Elapsed),
 
     #[error("Bad request: {0}")]
     BadRequest(String),
@@ -29,7 +30,7 @@ pub enum ProxyError {
     Manipulation { stage: &'static str, details: String },
 
     #[error("Relay error to {host}: {source}")]
-    Relay { host: String, source: std::io::Error },
+    Relay { host: String, source: Error },
 
     #[error("DNS error: {0}")]
     Dns(#[from] DnsError),
@@ -86,14 +87,12 @@ impl ProxyHandler {
 
         let target = Self::extract_target(&header_buffer)?;
 
-        let (host, port, is_https) = match target {
-            ProxyTarget::Https { host } => (host, 443, true),
-            ProxyTarget::Http { host } => (host, 80, false),
-        };
+        let (host, port) = target.addr().as_tuple();
+        let is_https = target.is_tunnel();
 
         let mut stream_out = timeout(
             Duration::from_millis(engine.dns_connect_timeout_millis),
-            state.resolver.race_connect_to_target(&host, port),
+            state.dns_resolver.race_connect_to_target(host, port),
         )
         .await??;
 
@@ -135,7 +134,7 @@ impl ProxyHandler {
                         .write_all(&header_buffer)
                         .await
                         .map_err(|err| ProxyError::Relay {
-                            host: host.clone(),
+                            host: host.into(),
                             source: err,
                         })?;
                 }
@@ -172,7 +171,7 @@ impl ProxyHandler {
                     .write_all(pending_data)
                     .await
                     .map_err(|err| ProxyError::Relay {
-                        host: host.clone(),
+                        host: host.into(),
                         source: err,
                     })?;
                 reader.consume(len);
@@ -206,7 +205,6 @@ impl ProxyHandler {
         Ok(())
     }
 
-    /// Определение целевого адреса (host)
     fn extract_target(buffer: &[u8]) -> Result<ProxyTarget, ProxyError> {
         if buffer.is_empty() {
             return Err(ProxyError::BadRequest("Empty buffer".into()));
@@ -238,16 +236,29 @@ impl ProxyHandler {
             std::str::from_utf8(host_header.value).map_err(|err| ProxyError::BadRequest(err.to_string()))?
         };
 
-        let host = raw_host
-            .split(':')
-            .next()
-            .ok_or_else(|| ProxyError::BadRequest("Empty host".into()))?
-            .to_string();
+        let default_port = if is_connect { 443 } else { 80 };
+
+        // TODO: Подумать над обработкой ipv6
+        let (host, port) = match raw_host.rsplit_once(':') {
+            Some((maybe_host, maybe_port)) => {
+                let parsed_port = maybe_port
+                    .parse::<u16>()
+                    .map_err(|_| ProxyError::BadRequest("Invalid port".into()))?;
+                (maybe_host.to_string(), parsed_port)
+            }
+            None => (raw_host.to_string(), default_port),
+        };
+
+        if host.is_empty() {
+            return Err(ProxyError::BadRequest("Empty host".into()));
+        }
+
+        let address = TargetAddr { host, port };
 
         Ok(if is_connect {
-            ProxyTarget::Https { host }
+            ProxyTarget::Tunnel(address)
         } else {
-            ProxyTarget::Http { host }
+            ProxyTarget::Http(address)
         })
     }
 }
