@@ -1,9 +1,11 @@
 use crate::http::HttpMangler;
+use crate::models::{ProxyTarget, TargetAddr};
 use crate::rand::SmallRng;
 use crate::settings::HttpSplitMode;
-use crate::{AppState, ProxyTarget, TargetAddr};
+use crate::{AppState, SessionCtx};
 use crate::{dns::DnsError, settings::TlsSplitMode, tls::TlsMangler};
-use log::{debug, trace};
+
+use log::{debug, info, warn};
 use std::io::Error;
 use std::io::ErrorKind;
 use std::sync::Arc;
@@ -39,12 +41,13 @@ pub enum ProxyError {
 pub struct ProxyHandler;
 
 impl ProxyHandler {
-    /// Обработка подключения (TCP-stream) с модификацией и пробросом трафика в обе стороны
+    /// Обработка подключения (TCP-Stream) с модификацией и пробросом трафика в обе стороны
     #[allow(clippy::too_many_lines)]
     pub async fn handle_connection(
         stream_in: TcpStream,
         state: Arc<AppState>,
         cancel_token: CancellationToken,
+        session_ctx: SessionCtx,
     ) -> Result<(), ProxyError> {
         stream_in.set_nodelay(true)?;
 
@@ -59,7 +62,7 @@ impl ProxyHandler {
             .with_interval(Duration::from_secs(engine.keepalive.interval_secs))
             .with_retries(engine.keepalive.retries);
         if let Err(err) = socket_ref.set_tcp_keepalive(&keepalive) {
-            debug!("Failed to set TCP Keepalive: {err}");
+            warn!("[{session_ctx}] Failed to set TCP Keepalive: {err}");
         }
 
         let mut reader = BufReader::with_capacity(engine.buffer_capacity, stream_in);
@@ -82,6 +85,7 @@ impl ProxyHandler {
         }
 
         if header_buffer.is_empty() {
+            debug!("[{session_ctx}] Empty request headers, closing stream");
             return Ok(());
         }
 
@@ -90,15 +94,24 @@ impl ProxyHandler {
         let (host, port) = target.addr().as_tuple();
         let is_https = target.is_tunnel();
 
+        debug!("[{session_ctx}] Resolving and connecting to {host}:{port}");
         let mut stream_out = timeout(
             Duration::from_millis(engine.dns_connect_timeout_millis),
-            state.dns_resolver.race_connect_to_target(host, port),
+            state.dns_resolver.race_connect_to_target(host, port, &session_ctx),
         )
         .await??;
+
+        let remote_addr = stream_out
+            .peer_addr()
+            .map_or_else(|_| "Unknown".into(), |a| a.to_string());
+        let proto = if is_https { "TUNNEL" } else { "HTTP" };
+
+        info!("[{session_ctx}] {proto} -> {host}:{port} (resolved: {remote_addr})");
 
         if is_https {
             let ack = "HTTP/1.1 200 Connection Established\r\n\r\n";
             reader.write_all(ack.as_bytes()).await?;
+            debug!("[{session_ctx}] Sent 200 Connection Established. Start reading ClientHello..");
 
             // Вычитываем полную TLS-record (ожидаем ClientHello)
             let mut tls_record =
@@ -109,17 +122,23 @@ impl ProxyHandler {
                         details: err.to_string(),
                     })?;
 
+            debug!("[{session_ctx}] Read TLS-ClientHello ({} bytes)", tls_record.len());
+
             if args.tls_greased_padding {
                 // Подготавливаем данные TLS (пытаемся модифицировать GREASE & Padding)
-                tls_record = TlsMangler::prepare_tls_data(&mut rng, &tls_record, &engine.tls_client_hello_shaping);
+                tls_record =
+                    TlsMangler::prepare_tls_data(&mut rng, &tls_record, &engine.tls_client_hello_shaping, &session_ctx);
+                debug!("[{session_ctx}] Applied TLS GREASE & Padding (new size: {} bytes)", tls_record.len());
             }
 
             match args.tls_split_mode {
                 TlsSplitMode::None => {
+                    debug!("[{session_ctx}] Sending TLS-ClientHello without fragmentation");
                     stream_out.write_all(&tls_record).await?;
                 }
                 TlsSplitMode::Sni | TlsSplitMode::Random => {
-                    TlsMangler::tls_fragmentation(&mut rng, args, engine, &mut stream_out, &tls_record)
+                    debug!("[{session_ctx}] Fragmenting TLS-ClientHello (mode: {:?})", args.tls_split_mode);
+                    TlsMangler::tls_fragmentation(&mut rng, args, engine, &mut stream_out, &tls_record, &session_ctx)
                         .await
                         .map_err(|err| ProxyError::Manipulation {
                             stage: "TLS Fragment",
@@ -130,6 +149,10 @@ impl ProxyHandler {
         } else {
             match args.http_split_mode {
                 HttpSplitMode::None => {
+                    debug!(
+                        "[{session_ctx}] Forwarding HTTP headers without fragmentation ({} bytes)",
+                        header_buffer.len()
+                    );
                     stream_out
                         .write_all(&header_buffer)
                         .await
@@ -139,13 +162,12 @@ impl ProxyHandler {
                         })?;
                 }
                 HttpSplitMode::Fragment => {
+                    debug!("[{session_ctx}] Start modified and fragmenting HTTP headers");
                     // Модифицируем HTTP-headers
-                    let modified_headers =
-                        HttpMangler::modify_http_headers(&mut rng, &header_buffer).map_err(|err| {
-                            ProxyError::Manipulation {
-                                stage: "HTTP Mangle",
-                                details: err.to_string(),
-                            }
+                    let modified_headers = HttpMangler::modify_http_headers(&mut rng, &header_buffer, &session_ctx)
+                        .map_err(|err| ProxyError::Manipulation {
+                            stage: "HTTP Mangle",
+                            details: err.to_string(),
                         })?;
 
                     // Фрагментируем и отправляем HTTP-headers
@@ -154,10 +176,11 @@ impl ProxyHandler {
                         &engine.http_fragmentation,
                         &mut stream_out,
                         &modified_headers,
+                        &session_ctx,
                     )
                     .await
                     .map_err(|err| ProxyError::Manipulation {
-                        stage: "НTTP Fragment",
+                        stage: "HTTP Fragment",
                         details: err.to_string(),
                     })?;
                 }
@@ -167,6 +190,8 @@ impl ProxyHandler {
             let pending_data = reader.buffer();
             if !pending_data.is_empty() {
                 let len = pending_data.len();
+                debug!("[{session_ctx}] Flushing {len} pending bytes from buffer");
+
                 stream_out
                     .write_all(pending_data)
                     .await
@@ -180,25 +205,29 @@ impl ProxyHandler {
 
         let mut stream_in = reader;
 
+        debug!("[{session_ctx}] Starting bidirectional relay with {host}:{port}");
         let relay_task = copy_bidirectional(&mut stream_in, &mut stream_out);
 
-        match tokio::select! {
+        let idle_timeout = Duration::from_secs(engine.tcp_idle_timeout_secs);
+        let relay_fut = timeout(idle_timeout, relay_task);
+
+        let outcome = tokio::select! {
             biased;
-            () = cancel_token.cancelled() => {
-                trace!("Shutdown: stopping relay for {host}");
-                Ok((0, 0))
+            () = cancel_token.cancelled() => None,
+            res = relay_fut => Some(res),
+        };
+
+        match outcome {
+            None => debug!("[{session_ctx}] Relay cancelled for {host}"),
+            Some(Err(_)) => debug!("[{session_ctx}] Relay to {host} timed out (idle)"),
+            Some(Ok(Ok((up, down)))) => {
+                info!("[{session_ctx}] Relay finished for {host}:{port} | Up: {up} Bytes | Down: {down} Bytes");
             }
-            res = timeout(Duration::from_secs(engine.tcp_idle_timeout_secs), relay_task) => res.map_err(|_| {
-                trace!("Connection to {host} timed out (Idle)");
-                std::io::Error::new(std::io::ErrorKind::TimedOut, "Idle timeout")
-            })?,
-        } {
-            Ok((up, down)) => trace!("Relay finish | Up: {up} bytes | Down: {down} bytes"),
-            Err(err) => match err.kind() {
+            Some(Ok(Err(err))) => match err.kind() {
                 ErrorKind::NotConnected | ErrorKind::BrokenPipe | ErrorKind::ConnectionReset => {
-                    trace!("Connection closed by peer");
+                    debug!("[{session_ctx}] Connection to {host} closed by peer ({:?})", err.kind());
                 }
-                _ => debug!("Relay error with {host}: {err}"),
+                _ => debug!("[{session_ctx}] Relay error with {host}: {err}"),
             },
         }
 

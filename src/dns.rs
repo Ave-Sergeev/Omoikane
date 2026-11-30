@@ -1,3 +1,4 @@
+use crate::models::SessionCtx;
 use crate::settings::{DnsMode, DnsProvider, DnsQType};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
@@ -7,6 +8,7 @@ use hickory_resolver::{
     config::{LookupIpStrategy, ResolverConfig, ResolverOpts},
     name_server::TokioConnectionProvider,
 };
+use log::{debug, warn};
 use std::io;
 use std::net::SocketAddr;
 use thiserror::Error;
@@ -76,8 +78,22 @@ impl DnsResolver {
     }
 
     /// Параллельное открытие соединений (Happy Eyeballs) для выбора рабочего маршрута
-    pub async fn race_connect_to_target(&self, host: &str, port: u16) -> Result<TcpStream, DnsError> {
-        let socket_addrs = self.resolve_to_socket(host, port).await?;
+    pub async fn race_connect_to_target(
+        &self,
+        host: &str,
+        port: u16,
+        session_ctx: &SessionCtx,
+    ) -> Result<TcpStream, DnsError> {
+        let socket_addrs = self.resolve_to_socket(host, port).await.map_err(|err| {
+            warn!("[{session_ctx}] DNS resolution failed for {host}:{port}: {err}");
+            err
+        })?;
+
+        debug!(
+            "[{session_ctx}] Resolved {host}:{port} to {} candidate(s): {:?}",
+            socket_addrs.len(),
+            socket_addrs
+        );
 
         // Задержка (в мс) перед попыткой подключения к следующему IP-адресу
         let delay_duration = Duration::from_millis(250);
@@ -102,11 +118,13 @@ impl DnsResolver {
 
                 result = attempts.next() => {
                     match result {
-                        Some((Ok(stream), _addr)) => {
+                        Some((Ok(stream), addr)) => {
                             let _ = stream.set_nodelay(true);
+                            debug!("[{session_ctx}] Connected to {host}:{port} via {addr}");
                             return Ok(stream);
                         }
                         Some((Err(err), addr)) => {
+                            warn!("[{session_ctx}] Connect attempt to {addr} failed: {err}");
                             last_err = format!("Failed to connect to {addr}: {err}");
                             if addrs_iter.peek().is_none() && attempts.is_empty() {
                                 break;
@@ -118,6 +136,7 @@ impl DnsResolver {
             }
         }
 
+        warn!("[{session_ctx}] All connection attempts failed for {host}:{port}: {last_err}");
         Err(DnsError::ConnectionFailed(last_err))
     }
 }

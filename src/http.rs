@@ -1,5 +1,7 @@
+use crate::models::SessionCtx;
 use crate::rand::SmallRng;
 use crate::settings::HttpFragmentationConfig;
+use log::{debug, trace};
 use std::io;
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
@@ -21,19 +23,32 @@ pub struct HttpMangler;
 
 impl HttpMangler {
     /// Модификация HTTP-headers
-    pub fn modify_http_headers(rng: &mut SmallRng, data: &[u8]) -> Result<Vec<u8>, HttpManglerError> {
-        let header_end = data
-            .windows(4)
-            .position(|w| w == b"\r\n\r\n")
-            .ok_or(HttpManglerError::MalformedRequest)?;
+    pub fn modify_http_headers(
+        rng: &mut SmallRng,
+        data: &[u8],
+        session_ctx: &SessionCtx,
+    ) -> Result<Vec<u8>, HttpManglerError> {
+        debug!("[{session_ctx}] Starting HTTP header modify (input: {} Bytes)", data.len());
+
+        let header_end = data.windows(4).position(|w| w == b"\r\n\r\n").ok_or_else(|| {
+            debug!("[{session_ctx}] HTTP headers modify aborted: header delimiter \\r\\n\\r\\n not found");
+            HttpManglerError::MalformedRequest
+        })?;
 
         let (header_part, body_part) = (&data[..header_end], &data[header_end + 4..]);
-        let header_str = std::str::from_utf8(header_part).map_err(|_| HttpManglerError::MalformedRequest)?;
+        let header_str = std::str::from_utf8(header_part).map_err(|_| {
+            debug!("[{session_ctx}] HTTP headers modify aborted: headers contain invalid UTF-8");
+            HttpManglerError::MalformedRequest
+        })?;
         let mut lines = header_str.lines();
 
-        let first_line = lines.next().ok_or(HttpManglerError::MalformedRequest)?;
+        let first_line = lines.next().ok_or_else(|| {
+            debug!("[{session_ctx}] HTTP headers modify aborted: empty request line");
+            HttpManglerError::MalformedRequest
+        })?;
         let parts: Vec<&str> = first_line.split_whitespace().collect();
         if parts.len() < 2 {
+            debug!("[{session_ctx}] HTTP headers modify aborted: malformed request line `{first_line}`");
             return Err(HttpManglerError::MalformedRequest);
         }
 
@@ -57,6 +72,8 @@ impl HttpMangler {
                     ];
                     let host_key = host_keys[rng.gen_range_usize(0, 6)];
 
+                    trace!("[{session_ctx}] Scrambled Host header: `{original_host}` -> `{host_key}: {scrambled}`");
+
                     let formatted_host = format!("{host_key}: {scrambled}\r\n");
                     host_val = Some(scrambled);
 
@@ -69,7 +86,10 @@ impl HttpMangler {
             }
         }
 
-        let host = host_val.ok_or(HttpManglerError::MissingHost)?;
+        let host = host_val.ok_or_else(|| {
+            debug!("[{session_ctx}] HTTP header modify aborted: `Host` header is missing");
+            HttpManglerError::MissingHost
+        })?;
 
         rng.shuffle(&mut all_headers);
 
@@ -94,6 +114,13 @@ impl HttpMangler {
         final_data.extend_from_slice(b"\r\n");
         final_data.extend_from_slice(body_part);
 
+        debug!(
+            "[{session_ctx}] HTTP headers modify complete for [{host}]: {} -> {} bytes (delta: {:+}B, method: {method})",
+            data.len(),
+            final_data.len(),
+            final_data.len().cast_signed() - data.len().cast_signed()
+        );
+
         Ok(final_data)
     }
 
@@ -103,8 +130,16 @@ impl HttpMangler {
         config: &HttpFragmentationConfig,
         target: &mut TcpStream,
         modified_headers: &[u8],
+        session_ctx: &SessionCtx,
     ) -> Result<(), HttpManglerError> {
         target.set_nodelay(true)?;
+
+        let total_len = modified_headers.len();
+
+        if total_len == 0 {
+            debug!("[{session_ctx}] HTTP fragmentation skipped: empty payload");
+            return Ok(());
+        }
 
         let (rand_jitter, rand_offset) = {
             (
@@ -113,10 +148,13 @@ impl HttpMangler {
             )
         };
 
-        let total_len = modified_headers.len();
-
         // Отправляем первую часть
         let first_split = std::cmp::min(rand_offset, total_len);
+
+        debug!(
+            "[{session_ctx}] Starting HTTP fragmentation (len: {total_len} Bytes, first_split: {first_split} Bytes, first_jitter: {rand_jitter}ms)"
+        );
+
         if first_split > 0 {
             target.write_all(&modified_headers[..first_split]).await?;
             target.flush().await?;
@@ -146,6 +184,8 @@ impl HttpMangler {
                 current_pos = end_pos;
             }
         }
+
+        debug!("[{session_ctx}] HTTP fragmentation complete: {total_len} Bytes sent");
 
         Ok(())
     }

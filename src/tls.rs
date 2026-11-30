@@ -1,7 +1,8 @@
 use crate::fingerprint::TlsFingerprint;
+use crate::models::SessionCtx;
 use crate::rand::SmallRng;
 use crate::settings::{CliArgs, EngineConfig, TlsClientHelloShapingConfig, TlsSplitMode, TtlStrategy};
-use log::trace;
+use log::{debug, trace};
 use socket2::SockRef;
 use std::io;
 use std::net::SocketAddr;
@@ -120,6 +121,7 @@ impl TlsMangler {
         config: &EngineConfig,
         target: &mut TcpStream,
         data: &[u8],
+        session_ctx: &SessionCtx,
     ) -> Result<(), TlsManglerError> {
         target.set_nodelay(true)?;
 
@@ -129,6 +131,13 @@ impl TlsMangler {
             && data[1] == 0x03
             && let Ok((host, sni_range)) = Self::find_sni_with_range(data)
         {
+            debug!(
+                "[{session_ctx}] Starting TLS fragmentation for [{host}] (len: {}B, ttl_mode: {:?}, split_mode: {:?})",
+                data.len(),
+                args.tls_fake_ttl_mode,
+                args.tls_split_mode
+            );
+
             let mut current_pos = 0;
             let total_len = data.len();
 
@@ -137,20 +146,20 @@ impl TlsMangler {
                     let ttl_to_use = u32::from(args.tls_fake_ttl_value);
                     Self::inject_ttl_limited_packet(target, &data[0..5], ttl_to_use).await?;
                     current_pos = 5;
-                    trace!("[{host}] TTL-Limited Injection executed (TTL={ttl_to_use})");
+                    trace!("[{session_ctx}] [{host}] TTL-Limited Injection executed (TTL={ttl_to_use})");
                 }
                 TtlStrategy::None => {
-                    trace!("[{host}] TTL-Limited Injection skipped (FakeTtlMode: None)");
+                    trace!("[{session_ctx}] [{host}] TTL-Limited Injection skipped (FakeTtlMode: None)");
                 }
             }
 
             match args.tls_split_mode {
                 TlsSplitMode::None => {
-                    trace!("Sending remaining data as-is (SplitMode: None)");
+                    trace!("[{session_ctx}] Sending remaining data as-is (SplitMode: None)");
                     target.write_all(&data[current_pos..]).await?;
                 }
                 TlsSplitMode::Sni => {
-                    trace!("Start fragmenting [{host}] using `SNI strategy` at range {sni_range:?}");
+                    trace!("[{session_ctx}] Start fragmenting [{host}] using `SNI strategy` at range {sni_range:?}");
                     let config = &config.tls_fragmentation_sni;
 
                     let (rand_jitter, rand_sni_offset) = (
@@ -161,6 +170,10 @@ impl TlsMangler {
                     // Определяем границы критической зоны вокруг SNI для фрагментации
                     let min_critical_zone = sni_range.start.saturating_sub(rand_sni_offset).max(current_pos);
                     let max_critical_zone = std::cmp::min(total_len, sni_range.end + rand_sni_offset);
+
+                    trace!(
+                        "[{session_ctx}] SNI critical zone: {min_critical_zone}..{max_critical_zone} (offset: {rand_sni_offset}B, jitter: {rand_jitter}ms)"
+                    );
 
                     // Отправляем данные от заголовка до начала критической зоны SNI
                     if min_critical_zone > current_pos {
@@ -186,7 +199,7 @@ impl TlsMangler {
                     }
                 }
                 TlsSplitMode::Random => {
-                    trace!("Start fragmenting [{host}] using `Random` strategy`");
+                    trace!("[{session_ctx}] Start fragmenting [{host}] using `Random` strategy");
                     let config = &config.tls_fragmentation_random;
 
                     // Фрагментируем и отправляем все данные (header отправлен ранее)
@@ -195,11 +208,15 @@ impl TlsMangler {
                 }
             }
 
+            debug!("[{session_ctx}] TLS fragmentation complete for [{host}] ({total_len} Bytes sent)");
             return Ok(());
         }
 
         // Отправляем без изменений если это не TLS-handshake, или SNI не найден
-        trace!("Skipping fragmentation: SNI missing or non-handshake data");
+        debug!(
+            "[{session_ctx}] TLS fragmentation skipped: non-handshake or SNI missing (len: {} Bytes)",
+            data.len()
+        );
         target.write_all(data).await?;
         target.flush().await?;
 
@@ -239,14 +256,37 @@ impl TlsMangler {
     }
 
     /// Подготовка данных TLS (GREASE + Padding)
-    pub fn prepare_tls_data(rng: &mut SmallRng, data: &[u8], config: &TlsClientHelloShapingConfig) -> Vec<u8> {
+    pub fn prepare_tls_data(
+        rng: &mut SmallRng,
+        data: &[u8],
+        config: &TlsClientHelloShapingConfig,
+        session_ctx: &SessionCtx,
+    ) -> Vec<u8> {
         // 0x16 - Handshake, 0x03 - TLS 1.x
         let is_tls_handshake = data.len() > 5 && data[0] == 0x16 && data[1] == 0x03;
 
         if is_tls_handshake {
+            log::debug!(
+                "[{session_ctx}] Starting TLS preparation (GREASE + Padding) (input: {} bytes)",
+                data.len()
+            );
+
             let shuffled = TlsFingerprint::shuffle_grease(rng, data);
-            TlsFingerprint::transform_extensions(rng, &shuffled, config)
+            let transformed = TlsFingerprint::transform_extensions(rng, &shuffled, config);
+
+            log::debug!(
+                "[{session_ctx}] TLS preparation (GREASE + Padding) complete: {} -> {} bytes (delta: {:+}B)",
+                data.len(),
+                transformed.len(),
+                transformed.len().cast_signed() - data.len().cast_signed()
+            );
+
+            transformed
         } else {
+            log::debug!(
+                "[{session_ctx}] TLS preparation (GREASE + Padding) skipped: not a TLS handshake (len: {} bytes)",
+                data.len()
+            );
             data.to_vec()
         }
     }
