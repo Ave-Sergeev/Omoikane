@@ -63,7 +63,7 @@ impl DnsResolver {
         };
 
         // Устанавливаем конфигурацию DNS (на основе режима и провайдера)
-        let config = match (mode, provider) {
+        let raw_config = match (mode, provider) {
             // Нешифрованный UDP/TCP DNS
             (DnsMode::Plain, DnsProvider::Quad9) => ResolverConfig::udp_and_tcp(&QUAD9),
             (DnsMode::Plain, DnsProvider::Google) => ResolverConfig::udp_and_tcp(&GOOGLE),
@@ -85,6 +85,21 @@ impl DnsResolver {
             (DnsMode::DoH3, DnsProvider::Google) => ResolverConfig::h3(&GOOGLE),
             (DnsMode::DoH3, DnsProvider::Cloudflare) => ResolverConfig::h3(&CLOUDFLARE),
         };
+
+        // Фильтруем IP-версию самих DNS-серверов в соответствии с qtype
+        let name_servers = raw_config
+            .name_servers()
+            .iter()
+            .filter(|ns| match qtype {
+                DnsQType::Ipv4 => ns.ip.is_ipv4(),
+                DnsQType::Ipv6 => ns.ip.is_ipv6(),
+                DnsQType::All => true,
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+
+        let config =
+            ResolverConfig::from_parts(raw_config.domain().cloned(), raw_config.search().to_vec(), name_servers);
 
         let resolver = Resolver::builder_with_config(config, TokioRuntimeProvider::default())
             .with_options(opts)
@@ -169,6 +184,10 @@ impl DnsResolver {
                             last_err = format!("Failed to connect to {addr}: {err}");
                             if addrs_iter.peek().is_none() && attempts.is_empty() {
                                 break;
+                            }
+                            // Мгновенно запускаем следующую не дожидаясь истечения 250 мс после падения предыдущей попытки
+                            if addrs_iter.peek().is_some() {
+                                sleep_fut.as_mut().reset(Instant::now());
                             }
                         }
                         None => break,
