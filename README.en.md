@@ -6,28 +6,32 @@
 
 ### Description
 
-This project is a lightweight `Explicit Proxy` written in `Rust`.  
-Due to the language's architectural features, it ensures minimal latency and low system resource consumption.
+A cross-platform tool for maintaining access to network resources in environments with Deep Packet Inspection (DPI) and active traffic filtering.
 
-- No root or administrator privileges are required to run and use the application.
-- All TCP traffic processing occurs locally on your computer.
-- Support for DoH and DoT protocols protects DNS queries from interception and spoofing, ensuring correct address resolution before a connection is established.
-- The tool only processes the session initialization phase (TLS-ClientHello, HTTP-headers). The main payload is transmitted transparently without interference, minimizing latency and system load.
-- Dynamic session fingerprinting makes traffic blocking by signatures difficult (this feature is in experimental mode).
-- Changes are applied to all new connections immediately upon startup and automatically cease when the process is terminated.
-- Builds are available for popular operating systems: macOS, Windows, and Linux.
+Key Features:
+- **Fully Open Source**. Transparent logic enabling independent security audits.
+- **Zero External Dependencies**. A single lightweight binary requiring no third-party libraries.
+- **Rootless Operation**. No superuser privileges required to run and operate the utility.
+- **Flexible Configuration**. Supports multiple ways to configure the proxy engine.
+- **Local Processing**. Traffic modification occurs exclusively on the user's device.
+- **As-Is Payload Transmission**. Only the session initialization phase is modified; the actual payload remains untouched.
+- **DNS Protection**. Support for DoT, DoQ, DoH, and DoH3 protocols protects queries against interception and DNS spoofing.
+- **Signature Analysis Protection**. Dynamic session fingerprint randomization (experimental feature).
+- **Zero Data Retention Policy**. No collection or storage of any user data, sessions, or transmitted traffic.
+- **Low Resource Footprint**. Minimal CPU and RAM usage on the user's device.
+- **Cross-Platform**. Pre-built binaries available for major operating systems: macOS, Windows, and Linux.
 
-Platforms:
+Supported Platforms:
 - **macOS**  
-    On Apple Silicon (`aarch64-apple-darwin`) & Intel (`x86_64-apple-darwin`).  
-    Status: Testing and stable operation confirmed on the author's macOS (Apple Silicon).
+  Apple Silicon (`aarch64-apple-darwin`) & Intel (`x86_64-apple-darwin`).
+  Status: Tested and verified stable on macOS (Apple Silicon).
 - **Windows**  
-    On Windows 7, 8, 10, 11 on Intel/AMD processors (`x86_64-pc-windows-msvc`).  
-    Status: Testing and stable operation confirmed on the author's Windows 10.
+  Windows 7, 8, 10, 11 on Intel/AMD processors (`x86_64-pc-windows-msvc`).
+  Status: Tested and verified stable on Windows 10.
 - **Linux**  
-    On Ubuntu, Debian, CentOS, Fedora, Alpine, Arch distributions (`x86_64-unknown-linux-musl`).  
-    Status: Testing has not been conducted; functionality is theoretical only.
-    
+  Ubuntu, Debian, CentOS, Fedora, Alpine, and Arch distributions (`x86_64-unknown-linux-musl`).
+  Status: Tested and verified stable on Ubuntu.
+
 ### Quick Start
 
 The fastest way to get started is to download the pre-compiled binary for your system:
@@ -83,9 +87,9 @@ If an argument is not explicitly provided, values from config.yaml or default se
   - `--silent` - Hides the banner and informational messages in the terminal: 'true', 'false'. (Default: `false`)
   - `--log-level` - Logging verbosity level: `off`, `error`, `warn`, `info`, `debug`, `trace`. (Default: `info`)
 - `DNS`
-  - `--dns-mode` - DNS operation mode: `system`, `doh`, `dot`. (Default: `system`)
+  - `--dns-mode` - DNS operation mode: `plain`, `dot`, `doq`, `doh`, `doh3`. (Default: `plain`)
   - `--dns-qtype` - DNS record query type: `ipv4`, `ipv6`, `all`. (Default: `ipv4`)
-  - `--dns-provider` - Provider used for DoH/DoT: `google`, `cloudflare`, `quad9`. (Default: `google`)
+  - `--dns-provider` - Provider used for dns-mode: `google`, `cloudflare`, `quad9`. (Default: `google`)
 - `HTTP`
   - `--http-split-mode` - HTTP request fragmentation: `none`, `fragment`. (Default: `none`)
 - `HTTPS (TLS)`
@@ -102,17 +106,17 @@ Network conditions vary by provider. If the default settings do not yield the de
 - **Silent Mode:** Suppresses banner output and informational messages. Recommended for background processes or service mode.
   > ./<path_to_binary_file> --silent true
 
-- **Basic Mode:** Traffic passes through without modifications, using the system DNS resolver.
+- **Basic Mode:** Traffic passes through without modifications, using the plain DNS resolver.
   Minimalist launch (uses default parameters):
     > ./<path_to_binary_file>
 
   Full command (explicitly defined parameters):
-    > ./<path_to_binary_file> -i 127.0.0.1 -p 8080 --dns-mode system --log-level info --http-split-mode none --tls-split-mode none --tls-fake-ttl-mode none
+    > ./<path_to_binary_file> -i 127.0.0.1 -p 8080 --dns-mode plain --log-level info --http-split-mode none --tls-split-mode none --tls-fake-ttl-mode none
 
 - **Moderate Mode:** Enables packet fragmentation and Cloudflare DNS-over-TLS (IPv4) to bypass simple restrictions.
   > ./<path_to_binary_file> --dns-mode dot --dns-provider cloudflare --http-split-mode fragment --tls-split-mode random
 
-- **Maximum Mode:** Using DNS-over-HTTPS (IPv4), packet fragmentation, custom TTL adjustment, and fingerprint modification.
+- **Maximum Mode:** Using Cloudflare DNS-over-HTTPS (IPv4), packet fragmentation, custom TTL adjustment, and fingerprint modification.
   > ./<path_to_binary_file> --dns-mode doh --dns-provider cloudflare --http-split-mode fragment --tls-split-mode sni --tls-fake-ttl-mode custom --tls-fake-ttl-value 1 --tls-greased-padding true
 
 ### Implementation Details

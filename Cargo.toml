@@ -1,6 +1,6 @@
 [package]
 name = "omoikane"
-version = "1.4.4"
+version = "1.5.0"
 authors = ["Ave-Sergeev"]
 license = "Apache-2.0"
 edition = "2024"
@@ -30,17 +30,20 @@ tokio = { version = "1.54.1", features = [
     "time",
     "signal",
 ] }
-hickory-resolver = { version = "0.24.4", features = [
-    "tokio-runtime",
-    "dns-over-rustls",
-    "dns-over-https-rustls",
+hickory-resolver = { version = "0.26.4", features = [
+    "tokio",
+    # криптопровайдер aws-lc-rs (можно заменить на ring)
+    "h3-aws-lc-rs", # DoH3
+    "tls-aws-lc-rs", # DoT
+    "quic-aws-lc-rs", # DoQ
+    "https-aws-lc-rs", # DoH
     "webpki-roots",
 ] }
 
 [target.'cfg(windows)'.dependencies]
-ctrlc = "3.5.3"
+ctrlc = "3.5.4"
 winreg = "0.56.0"
-windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinInet"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Networking_WinInet"] }
 
 [profile.release-lto]
 inherits = "release"

@@ -49,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
     NetworkManager::set_proxy_mode(&cli_args, true)
         .inspect_err(|err| error!("Failed to enable system proxy mode: {err}"))?;
 
-    let dns_resolver = DnsResolver::new(&cli_args.dns_mode, &cli_args.dns_qtype, &cli_args.dns_provider);
+    let dns_resolver = DnsResolver::new(&cli_args.dns_mode, &cli_args.dns_qtype, &cli_args.dns_provider)?;
 
     let addr = format!("{}:{}", cli_args.ip, cli_args.port);
     debug!("Binding TCP listener to {addr}...");
@@ -189,7 +189,7 @@ fn init_logger(log_level: &LogLevel) {
         .init();
 }
 
-/// Отрисовка баннера и текущих настроек в терминале
+/// Отрисовка баннера (ASCII-арт) и текущих настроек в терминале
 fn display_app_info(args: &CliArgs) {
     if args.silent {
         return;

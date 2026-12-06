@@ -19,17 +19,19 @@ pub enum SettingsError {
 #[serde(rename_all = "lowercase")]
 #[clap(rename_all = "lowercase")]
 pub enum DnsMode {
-    DoT,    // Использовать протокол DoT (DNS-over-TLS)
-    DoH,    // Использовать протокол DoH (DNS-over-HTTPS)
-    System, // Использовать системный резолвер (Google DNS)
+    DoT,   // Использовать протокол DoT (DNS-over-TLS)
+    DoQ,   // Использовать протокол DoQ (DNS-over-QUIC)
+    DoH,   // Использовать протокол DoH (DNS-over-HTTPS)
+    DoH3,  // Использовать протокол DoH3 (DNS-over-HTTP/3)
+    Plain, // Использовать незашифрованный UDP/TCP DNS
 }
 
 #[derive(ValueEnum, Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[clap(rename_all = "lowercase")]
 pub enum DnsProvider {
-    Google,     // Использовать Google DNS
     Quad9,      // Использовать Quad9 DNS
+    Google,     // Использовать Google DNS
     Cloudflare, // Использовать Cloudflare DNS
 }
 
@@ -38,7 +40,7 @@ pub enum DnsProvider {
 #[clap(rename_all = "lowercase")]
 pub enum DnsQType {
     Ipv4, // Запрашивать только записи типа A (IPv4)
-    Ipv6, // Запрашивать только аписи типа AAAA (IPv6)
+    Ipv6, // Запрашивать только записи типа AAAA (IPv6)
     All,  // Запрашивать A и AAAA записи
 }
 
@@ -106,12 +108,12 @@ pub struct RawCliArgs {
     #[serde(rename = "args.log_level", skip_serializing_if = "Option::is_none")]
     pub log_level: Option<LogLevel>,
 
-    /// Режим работы `DNS`: "system", "doh" (DNS-over-HTTPS), "dot" (DNS-over-TLS).
+    /// Режим работы `DNS`: "plain", "dot" (DNS-over-TLS), "doq" (DNS-over-QUIC), "doh" (DNS-over-HTTPS), "doh3" (DNS-over-HTTP/3).
     #[arg(value_enum, long = "dns-mode", help_heading = "DNS")]
     #[serde(rename = "args.dns_mode", skip_serializing_if = "Option::is_none")]
     pub dns_mode: Option<DnsMode>,
 
-    /// Провайдер `DoH`/`DoT`: "google", "cloudflare", "quad9".
+    /// Провайдер `DNS`: "google", "cloudflare", "quad9".
     #[arg(value_enum, long = "dns-provider", help_heading = "DNS")]
     #[serde(rename = "args.dns_provider", skip_serializing_if = "Option::is_none")]
     pub dns_provider: Option<DnsProvider>,
@@ -190,7 +192,7 @@ impl Default for CliArgs {
             port: 8080,
             silent: false,
             log_level: LogLevel::Info,
-            dns_mode: DnsMode::System,
+            dns_mode: DnsMode::Plain,
             dns_provider: DnsProvider::Google,
             dns_qtype: DnsQType::Ipv4,
             http_split_mode: HttpSplitMode::None,

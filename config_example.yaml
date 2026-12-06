@@ -6,8 +6,8 @@ args:
   silent: false
   # `off`, `error`, `warn`, `info`, `debug`, `trace`.
   log_level: info
-  # `system`, `doh`, `dot`.
-  dns_mode: system
+  # `plain`, `dot`, `doq`, `doh`, `doh3`.
+  dns_mode: plain
   # `google`, `cloudflare`, `quad9`.
   dns_provider: google
   # `ipv4`, `ipv6`, `all`.
