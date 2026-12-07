@@ -57,3 +57,14 @@ impl fmt::Display for SessionCtx {
         write!(f, "#{:04x} | {}", self.id, self.peer_addr)
     }
 }
+
+pub enum ProtocolKind {
+    Http { header_buffer: Vec<u8>, is_tunnel: bool },
+    Socks5,
+}
+
+pub struct HandshakeResult {
+    pub host: String,
+    pub port: u16,
+    pub protocol: ProtocolKind,
+}

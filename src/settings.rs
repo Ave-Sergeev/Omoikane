@@ -98,7 +98,7 @@ pub struct RawCliArgs {
     #[serde(rename = "args.port", skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
 
-    /// Режим "тишины": не выводить баннер и информационные сообщения в терминал.
+    /// Режим "тишины": не выводить ASCII-art (баннер) и информационные сообщения в терминал.
     #[arg(short = 's', long = "silent", num_args = 0..=1, default_missing_value = "true", value_parser = clap::value_parser!(bool), help_heading = "APP")]
     #[serde(rename = "args.silent", skip_serializing_if = "Option::is_none")]
     pub silent: Option<bool>,
@@ -123,7 +123,7 @@ pub struct RawCliArgs {
     #[serde(rename = "args.dns_qtype", skip_serializing_if = "Option::is_none")]
     pub dns_qtype: Option<DnsQType>,
 
-    /// Способ фрагментации `HTTP-request`: "none", "fragment".
+    /// Способ фрагментации `HTTP`: "none", "fragment".
     #[arg(value_enum, long = "http-split-mode", help_heading = "HTTP")]
     #[serde(rename = "args.http_split_mode", skip_serializing_if = "Option::is_none")]
     pub http_split_mode: Option<HttpSplitMode>,
@@ -143,10 +143,10 @@ pub struct RawCliArgs {
     #[serde(rename = "args.tls_fake_ttl_value", skip_serializing_if = "Option::is_none")]
     pub tls_fake_ttl_value: Option<u8>,
 
-    /// Динамическое изменение отпечатка (fingerprint) путем повышения энтропии TLS-handshake (GREASE & Padding): "true", "false".
-    #[arg(long = "tls-greased-padding", help_heading = "HTTPS")]
-    #[serde(rename = "args.tls_greased_padding", skip_serializing_if = "Option::is_none")]
-    pub tls_greased_padding: Option<bool>,
+    /// Динамическое изменение отпечатка (fingerprint) путем повышения энтропии TLS-Handshake (GREASE & Padding): "true", "false".
+    #[arg(long = "tls-fingerprint-entropy", help_heading = "HTTPS")]
+    #[serde(rename = "args.tls_fingerprint_entropy", skip_serializing_if = "Option::is_none")]
+    pub tls_fingerprint_entropy: Option<bool>,
 }
 
 impl From<RawCliArgs> for CliArgs {
@@ -164,7 +164,7 @@ impl From<RawCliArgs> for CliArgs {
             tls_split_mode: raw.tls_split_mode.unwrap_or(default.tls_split_mode),
             tls_fake_ttl_mode: raw.tls_fake_ttl_mode.unwrap_or(default.tls_fake_ttl_mode),
             tls_fake_ttl_value: raw.tls_fake_ttl_value.unwrap_or(default.tls_fake_ttl_value),
-            tls_greased_padding: raw.tls_greased_padding.unwrap_or(default.tls_greased_padding),
+            tls_fingerprint_entropy: raw.tls_fingerprint_entropy.unwrap_or(default.tls_fingerprint_entropy),
         }
     }
 }
@@ -182,7 +182,7 @@ pub struct CliArgs {
     pub tls_split_mode: TlsSplitMode,
     pub tls_fake_ttl_mode: TtlStrategy,
     pub tls_fake_ttl_value: u8,
-    pub tls_greased_padding: bool,
+    pub tls_fingerprint_entropy: bool,
 }
 
 impl Default for CliArgs {
@@ -199,7 +199,7 @@ impl Default for CliArgs {
             tls_split_mode: TlsSplitMode::None,
             tls_fake_ttl_mode: TtlStrategy::None,
             tls_fake_ttl_value: 0,
-            tls_greased_padding: false,
+            tls_fingerprint_entropy: false,
         }
     }
 }
@@ -320,13 +320,74 @@ impl Default for TlsClientHelloShapingConfig {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct DnsResolverConfig {
+    /// Количество записей в DNS-кеше.
+    pub cache_size: u64,
+    /// Минимальное время жизни успешной записи в кеше (сек).
+    pub positive_min_ttl: u64,
+    /// Максимальное время жизни успешной записи в кеше (сек).
+    pub positive_max_ttl: u64,
+    /// Максимальное время кеширования ошибок (сек).
+    pub negative_max_ttl: u64,
+    /// Не сохранять промежуточные CNAME-записи в ответе.
+    pub preserve_intermediates: bool,
+    /// Время ожидания ответа от одного DNS-сервера (сек).
+    pub timeout: u64,
+    /// Количество попыток запроса к одному серверу перед переключением на следующий.
+    pub attempts: usize,
+    /// Автоматически сортировать DNS-серверы по скорости ответа и надежности.
+    pub server_ordering_strategy: ServerOrdStrategyConfig,
+    /// Отправлять запрос параллельно сразу на указанное количество DNS-серверов.
+    pub num_concurrent_reqs: usize,
+    /// Повторять запрос по TCP, если по UDP пришла ошибка или обрезанный ответ (флаг TC).
+    pub try_tcp_on_error: bool,
+    /// Режим использования локального системного файла hosts.
+    pub use_hosts_file: UseHostsFileConfig,
+}
+
+impl Default for DnsResolverConfig {
+    fn default() -> Self {
+        Self {
+            cache_size: 1_024,
+            positive_min_ttl: 30,
+            positive_max_ttl: 600,
+            negative_max_ttl: 30,
+            preserve_intermediates: false,
+            timeout: 2,
+            attempts: 1,
+            server_ordering_strategy: ServerOrdStrategyConfig::QueryStatistics,
+            num_concurrent_reqs: 2,
+            try_tcp_on_error: true,
+            use_hosts_file: UseHostsFileConfig::Never,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerOrdStrategyConfig {
+    QueryStatistics,
+    UserProvidedOrder,
+    RoundRobin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UseHostsFileConfig {
+    Never,
+    Always,
+    Auto,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EngineConfig {
     /// Размер буфера для чтения HTTP-заголовков и данных.
     pub buffer_capacity: usize,
     /// Предел неактивности TCP-соединения.
     pub tcp_idle_timeout_secs: u64,
-    /// Тайм-аут на установку исходящего соединения с DNS сервером (race-connect).
-    pub dns_connect_timeout_millis: u64,
+    /// Тайм-аут на установку исходящего соединения (race-connect).
+    pub connect_timeout_millis: u64,
     /// Лимит конкурентных соединений для предотвращения исчерпания файловых дескрипторов.
     /// На macOS (soft limit 256) значение 200 оставляет запас для системных нужд, предотвращая ошибку EMFILE (Too many open files).
     pub max_concurrent_connections: usize,
@@ -338,6 +399,8 @@ pub struct EngineConfig {
     pub shutdown_grace_period_secs: u64,
     /// Настройки TCP Keepalive.
     pub keepalive: KeepaliveConfig,
+    /// Настройки DNS Resolver.
+    pub dns_resolver: DnsResolverConfig,
     /// Настройки фрагментации HTTP-headers.
     pub http_fragmentation: HttpFragmentationConfig,
     /// Настройки SNI фрагментации TLS-ClientHello.
@@ -353,11 +416,12 @@ impl Default for EngineConfig {
         Self {
             buffer_capacity: 2048,
             tcp_idle_timeout_secs: 60,
-            dns_connect_timeout_millis: 3000,
+            connect_timeout_millis: 3000,
             max_concurrent_connections: 200,
             max_session_duration_secs: 300,
-            shutdown_grace_period_secs: 10,
+            shutdown_grace_period_secs: 5,
             keepalive: KeepaliveConfig::default(),
+            dns_resolver: DnsResolverConfig::default(),
             http_fragmentation: HttpFragmentationConfig::default(),
             tls_fragmentation_sni: TlsFragmentationSniConfig::default(),
             tls_fragmentation_random: TlsFragmentationRandomConfig::default(),
@@ -370,7 +434,7 @@ impl Default for EngineConfig {
 pub struct Settings {
     /// CLI-аргументы.
     pub args: CliArgs,
-    /// Системные настройки.
+    /// Тонкие настройки прокси-движка.
     pub engine: EngineConfig,
 }
 

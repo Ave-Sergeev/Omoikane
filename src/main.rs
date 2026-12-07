@@ -49,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
     NetworkManager::set_proxy_mode(&cli_args, true)
         .inspect_err(|err| error!("Failed to enable system proxy mode: {err}"))?;
 
-    let dns_resolver = DnsResolver::new(&cli_args.dns_mode, &cli_args.dns_qtype, &cli_args.dns_provider)?;
+    let dns_resolver = DnsResolver::new(&cli_args, &engine_config.dns_resolver)?;
 
     let addr = format!("{}:{}", cli_args.ip, cli_args.port);
     debug!("Binding TCP listener to {addr}...");
@@ -119,14 +119,21 @@ async fn main() -> anyhow::Result<()> {
                 () = task_token.cancelled() => {
                     debug!("[{session_ctx}] Session aborted due to server shutdown");
                 }
-                res = tokio::time::timeout(
+                result = tokio::time::timeout(
                     session_duration,
                     ProxyHandler::handle_connection(stream_in, state_clone, task_token.clone(), session_ctx),
                 ) => {
-                  match res {
-                      Ok(_) => debug!("[{session_ctx}] Session completed normally"),
-                      Err(_) => debug!("[{session_ctx}] Session timed out after {session_duration:?}"),
-                  }
+                  match result {
+                          Ok(Ok(())) => {
+                              debug!("[{session_ctx}] Session completed normally");
+                          }
+                          Ok(Err(err)) => {
+                              warn!("[{session_ctx}] Session ended with error: {err}");
+                          }
+                          Err(_) => {
+                              debug!("[{session_ctx}] Session timed out after {session_duration:?}");
+                          }
+                      }
                 }
             }
         });
@@ -189,7 +196,7 @@ fn init_logger(log_level: &LogLevel) {
         .init();
 }
 
-/// Отрисовка баннера (ASCII-арт) и текущих настроек в терминале
+/// Отрисовка баннера (ASCII-art) и текущих настроек в терминале
 fn display_app_info(args: &CliArgs) {
     if args.silent {
         return;
@@ -211,7 +218,7 @@ fn display_app_info(args: &CliArgs) {
         }
     }
 
-    let greased_padding_display = if args.tls_greased_padding { "True" } else { "False" };
+    let fingerprint_entropy_display = if args.tls_fingerprint_entropy { "True" } else { "False" };
     let (fake_ttl_mode_display, fake_ttl_value_display) = if matches!(args.tls_split_mode, TlsSplitMode::None) {
         ("N/A".to_string(), "N/A".to_string())
     } else {
@@ -239,5 +246,5 @@ fn display_app_info(args: &CliArgs) {
     println!("  • {:<16} : {:?}", "SPLIT MODE", args.tls_split_mode);
     println!("  • {:<16} : {}", "FAKE TTL MODE", fake_ttl_mode_display);
     println!("  • {:<16} : {}", "FAKE TTL VALUE", fake_ttl_value_display);
-    println!("  • {:<16} : {}", "GREASED PADDING", greased_padding_display);
+    println!("  • {:<16} : {}", "FINGERPRINT ENTROPY", fingerprint_entropy_display);
 }

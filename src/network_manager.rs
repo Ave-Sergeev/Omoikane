@@ -50,11 +50,14 @@ impl NetworkManager {
             run_cmd(&["-setwebproxy", &interface, proxy_ip, &proxy_port])?;
             silent!(" ├─ HTTP proxy:  [Enabled]");
             run_cmd(&["-setsecurewebproxy", &interface, proxy_ip, &proxy_port])?;
-            silent!(" └─ HTTPS proxy: [Enabled]");
+            silent!(" ├─ HTTPS proxy: [Enabled]");
+            run_cmd(&["-setsocksfirewallproxy", &interface, proxy_ip, &proxy_port])?;
+            silent!(" └─ SOCKS proxy: [Enabled]");
             silent!("\nPress `CTRL+C` to stop proxy\n");
         } else {
             run_cmd(&["-setwebproxystate", &interface, "off"])?;
             run_cmd(&["-setsecurewebproxystate", &interface, "off"])?;
+            run_cmd(&["-setsocksfirewallproxystate", &interface, "off"])?;
             silent!("\nProxy configuration for [{interface}] has been [Disabled]\n");
         }
 
@@ -86,13 +89,14 @@ impl NetworkManager {
 
         if enable {
             silent!("\nProxy setup for Windows System");
-            let proxy_addr = format!("{}:{}", cli_args.ip, cli_args.port);
+            let addr = format!("{}:{}", cli_args.ip, cli_args.port);
+            let proxy_addr = format!("http={0};https={0};socks={0}", addr);
 
             key.set_value("ProxyEnable", &1u32)
                 .map_err(|err| NetworkError::CommandFailed(err.to_string()))?;
             key.set_value("ProxyServer", &proxy_addr)
                 .map_err(|err| NetworkError::CommandFailed(err.to_string()))?;
-            silent!(" └─ HTTP/HTTPS proxy: [Enabled]");
+            silent!(" └─ HTTP/HTTPS/SOCKS proxy: [Enabled]");
         } else {
             key.set_value("ProxyEnable", &0u32)
                 .map_err(|err| NetworkError::CommandFailed(err.to_string()))?;
@@ -139,9 +143,12 @@ impl NetworkManager {
             run_gsettings(&["set", "org.gnome.system.proxy.http", "port", &port_str])?;
             run_gsettings(&["set", "org.gnome.system.proxy.https", "host", ip])?;
             run_gsettings(&["set", "org.gnome.system.proxy.https", "port", &port_str])?;
+            run_gsettings(&["set", "org.gnome.system.proxy.socks", "host", ip])?;
+            run_gsettings(&["set", "org.gnome.system.proxy.socks", "port", &port_str])?;
             run_gsettings(&["set", "org.gnome.system.proxy", "mode", "manual"])?;
             silent!(" ├─ HTTP proxy:  [Enabled]");
-            silent!(" └─ HTTPS proxy: [Enabled]");
+            silent!(" ├─ HTTPS proxy: [Enabled]");
+            silent!(" └─ SOCKS proxy: [Enabled]");
             silent!("\nPress `CTRL+C` to stop proxy\n");
         } else {
             run_gsettings(&["set", "org.gnome.system.proxy", "mode", "none"])?;

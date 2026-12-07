@@ -13,6 +13,7 @@ Key Features:
 - **Zero External Dependencies**. A single lightweight binary requiring no third-party libraries.
 - **Rootless Operation**. No superuser privileges required to run and operate the utility.
 - **Flexible Configuration**. Supports multiple ways to configure the proxy engine.
+- **Automatic system proxy configuration**. Automatically configures the system proxy for HTTP/HTTPS/SOCKS upon startup.
 - **Local Processing**. Traffic modification occurs exclusively on the user's device.
 - **As-Is Payload Transmission**. Only the session initialization phase is modified; the actual payload remains untouched.
 - **DNS Protection**. Support for DoT, DoQ, DoH, and DoH3 protocols protects queries against interception and DNS spoofing.
@@ -84,7 +85,7 @@ If an argument is not explicitly provided, values from config.yaml or default se
   - `--ip` - IP address to listen on. (Default: `127.0.0.1`)
   - `--port` - Port to listen on. (Default: `8080`)
   - `--config` - Path to the configuration file (YAML). (Default: `not set`)
-  - `--silent` - Hides the banner and informational messages in the terminal: 'true', 'false'. (Default: `false`)
+  - `--silent` - Hides the ASCII-art (banner) and informational messages in the terminal: 'true', 'false'. (Default: `false`)
   - `--log-level` - Logging verbosity level: `off`, `error`, `warn`, `info`, `debug`, `trace`. (Default: `info`)
 - `DNS`
   - `--dns-mode` - DNS operation mode: `plain`, `dot`, `doq`, `doh`, `doh3`. (Default: `plain`)
@@ -96,7 +97,7 @@ If an argument is not explicitly provided, values from config.yaml or default se
   - `--tls-split-mode` - TLS ClientHello fragmentation: `none`, `sni`, `random`. (Default: `none`)
   - `--tls-fake-ttl-mode` - Distance limiting strategy (TTL) for fake packets: `none`, `custom`. (Default: `none`)
   - `--tls-fake-ttl-value` - The number of hops for the 'custom' strategy after which the fake packet will be dropped. (Default: `0`, range: `0-255`)
-  - `--tls-greased-padding` - Dynamic modification of the session fingerprint by increasing TLS handshake entropy (GREASE & Padding): `true`, `false`. (Default: `false`)
+  - `--tls-fingerprint-entropy` - Dynamic modification of the session fingerprint by increasing TLS-Handshake entropy (GREASE & Padding): `true`, `false`. (Default: `false`)
 
 ### CLI Usage Examples
 
@@ -117,7 +118,7 @@ Network conditions vary by provider. If the default settings do not yield the de
   > ./<path_to_binary_file> --dns-mode dot --dns-provider cloudflare --http-split-mode fragment --tls-split-mode random
 
 - **Maximum Mode:** Using Cloudflare DNS-over-HTTPS (IPv4), packet fragmentation, custom TTL adjustment, and fingerprint modification.
-  > ./<path_to_binary_file> --dns-mode doh --dns-provider cloudflare --http-split-mode fragment --tls-split-mode sni --tls-fake-ttl-mode custom --tls-fake-ttl-value 1 --tls-greased-padding true
+  > ./<path_to_binary_file> --dns-mode doh --dns-provider cloudflare --http-split-mode fragment --tls-split-mode sni --tls-fake-ttl-mode custom --tls-fake-ttl-value 1 --tls-fingerprint-entropy true
 
 ### Implementation Details
 

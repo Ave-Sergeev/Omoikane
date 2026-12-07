@@ -1,27 +1,29 @@
 # CliArgs
 args:
+  # IP-адрес прослушивания входящих соединений (IPv4).
   ip: 127.0.0.1
+  # Порт прослушивания входящих соединений: `0-65535`.
   port: 8080
-  # `true`, `false`.
+  # Режим "тишины" (не выводить ASCII-art и информационные сообщения в терминал): `true`, `false`.
   silent: false
-  # `off`, `error`, `warn`, `info`, `debug`, `trace`.
+  # Уровень детализации логов: `off`, `error`, `warn`, `info`, `debug`, `trace`.
   log_level: info
-  # `plain`, `dot`, `doq`, `doh`, `doh3`.
+  # Режим работы DNS: `plain`, `dot`, `doq`, `doh`, `doh3`.
   dns_mode: plain
-  # `google`, `cloudflare`, `quad9`.
+  #  Провайдер DNS: `google`, `cloudflare`, `quad9`.
   dns_provider: google
-  # `ipv4`, `ipv6`, `all`.
+  # Тип запрашиваемых записей DNS: `ipv4`, `ipv6`, `all`.
   dns_qtype: ipv4
-  # `none`, `fragment`.
+  # Способ фрагментации HTTP: `none`, `fragment`.
   http_split_mode: none
-  # `none`, `sni`, `random`.
+  # Способ фрагментации TLS-ClientHello: `none`, `sni`, `random`.
   tls_split_mode: none
-  # `none`, `custom`.
+  # Стратегия ограничения дистанции (TTL) для фейк-пакета: `none`, `custom`.
   tls_fake_ttl_mode: none
-  # `0-255`.
+  # Количество хопов, через которое фейк-пакет будет отброшен (для стратегии custom): `0-255`.
   tls_fake_ttl_value: 0
-  # `true`, `false`.
-  tls_greased_padding: false
+  # Динамическое изменение отпечатка (fingerprint) TLS-Handshake: `true`, `false`.
+  tls_fingerprint_entropy: false
 
 # EngineConfig
 engine:
@@ -33,10 +35,11 @@ engine:
   max_session_duration_secs: 300
   # Предел неактивности TCP-соединения (сек).
   tcp_idle_timeout_secs: 60
-  # Тайм-аут на установку исходящего соединения с DNS сервером (мс).
-  dns_connect_timeout_millis: 3000
+  # Тайм-аут на установку исходящего соединения к целевому серверу (race-connect) (мс).
+  connect_timeout_millis: 3000
   # Тайм-аут ожидания завершения при остановке сервиса (graceful shutdown) (сек).
   shutdown_grace_period_secs: 5
+
   # Настройки TCP Keepalive
   keepalive:
     # Время простоя (idle) перед отправкой первой проверки (сек).
@@ -45,6 +48,32 @@ engine:
     interval_secs: 5
     # Количество неудачных попыток до разрыва соединения.
     retries: 3
+
+  # Настройки DNS Resolver
+  dns_resolver:
+    # Количество записей в DNS-кеше.
+    cache_size: 1024
+    # Минимальное время жизни успешной записи в кеше (сек).
+    positive_min_ttl: 30
+    # Максимальное время жизни успешной записи в кеше (сек).
+    positive_max_ttl: 600
+    # Максимальное время кеширования ошибок (сек).
+    negative_max_ttl: 30
+    # Cохранять промежуточные CNAME-записи в ответе.
+    preserve_intermediates: false
+    # Время ожидания ответа от одного DNS-сервера (сек).
+    timeout: 2
+    # Количество попыток запроса к одному серверу перед переключением на следующий.
+    attempts: 1
+    # Автоматически сортировать DNS-серверы по скорости ответа и надежности: 'query_statistics', 'user_provided_order', 'round_robin'.
+    server_ordering_strategy: query_statistics
+    # Отправлять запрос параллельно сразу на сколько DNS-серверов.
+    num_concurrent_reqs: 2
+    # Повторять запрос по TCP, если по UDP пришла ошибка или обрезанный ответ (флаг TC).
+    try_tcp_on_error: true
+    # Не доверять локальному системному файл hosts: 'never', 'always', 'auto'.
+    use_hosts_file: never
+
   # Настройки фрагментации HTTP-headers (диапазоны [min, max]) (при --http-split-mode fragment)
   http_fragmentation:
     # Jitter для первого фрагмента (мс).
@@ -55,6 +84,7 @@ engine:
     first_offset: [1, 5]
     # Диапазон размеров чанков для последующих данных (байт).
     chunk_size: [24, 148]
+
   # Настройки SNI фрагментации в TLS-ClientHello (диапазоны [min, max]) (при --tls-split-mode sni)
   tls_fragmentation_sni:
     # Jitter для первого фрагмента (мс).
@@ -65,13 +95,15 @@ engine:
     sni_offset: [1, 5]
     # Диапазон размеров чанков для критической зоны SNI (байт).
     chunk_size: [1, 6]
+
   # Настройки Random фрагментации в TLS-ClientHello (диапазоны [min, max]) (при --tls-split-mode random)
   tls_fragmentation_random:
     # Jitter для чанков (мс).
     chunk_jitter_ms: [1, 5]
     # Диапазон размеров чанков (байт).
     chunk_size: [15, 55]
-  # Настройки формирования TLS-ClientHello (при --tls-greased-padding true)
+
+  # Настройки формирования TLS-ClientHello (при --tls-fingerprint-entropy true)
   tls_client_hello_shaping:
     # Включение перемешивания Supported Groups и Supported Versions.
     shuffle_enabled: true
