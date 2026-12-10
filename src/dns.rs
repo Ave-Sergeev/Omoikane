@@ -3,6 +3,7 @@ use crate::settings::{
     CliArgs, DnsMode, DnsProvider, DnsQType, DnsResolverConfig, ServerOrdStrategyConfig, UseHostsFileConfig,
 };
 use hickory_resolver::config::{ResolveHosts, ResolverOpts, ServerOrderingStrategy};
+use hickory_resolver::lookup_ip::LookupIp;
 use hickory_resolver::{
     Resolver, TokioResolver,
     config::{CLOUDFLARE, GOOGLE, LookupIpStrategy, QUAD9, ResolverConfig},
@@ -125,12 +126,8 @@ impl DnsResolver {
             return Ok(vec![SocketAddr::new(ip, port)]);
         }
 
-        let response = self.resolver.lookup_ip(host).await.map_err(|err| {
-            warn!("[{session_ctx}] DNS resolution failed for {host}:{port}: {err}");
-            DnsError::from(err)
-        })?;
-
-        let addrs: Vec<SocketAddr> = response.iter().map(|ip| SocketAddr::new(ip, port)).collect();
+        let ip_records = self.resolve_host_to_ip(host, Some(session_ctx)).await?;
+        let addrs: Vec<SocketAddr> = ip_records.iter().map(|ip| SocketAddr::new(ip, port)).collect();
 
         if addrs.is_empty() {
             return Err(DnsError::NoAddresses(host.to_string()));
@@ -139,5 +136,16 @@ impl DnsResolver {
         debug!("[{session_ctx}] Resolved {host}:{port} to {} candidate(s): {:?}", addrs.len(), addrs);
 
         Ok(addrs)
+    }
+
+    /// Разрешение доменного имени в набор IP-адресов
+    pub async fn resolve_host_to_ip(&self, host: &str, session_ctx: Option<&SessionCtx>) -> Result<LookupIp, DnsError> {
+        self.resolver.lookup_ip(host).await.map_err(|err| {
+            match session_ctx {
+                Some(ctx) => warn!("[{ctx}] DNS resolution failed for {host}: {err}"),
+                None => warn!("[Warmup] DNS resolution failed for {host}: {err}"),
+            }
+            DnsError::from(err)
+        })
     }
 }

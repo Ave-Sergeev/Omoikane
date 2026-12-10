@@ -46,14 +46,13 @@ impl NetworkManager {
         };
 
         if enable {
-            silent!("\nProxy setup for [{interface}]");
+            silent!("\nSystem proxy setup for [{interface}]");
             run_cmd(&["-setwebproxy", &interface, proxy_ip, &proxy_port])?;
             silent!(" ├─ HTTP proxy:  [Enabled]");
             run_cmd(&["-setsecurewebproxy", &interface, proxy_ip, &proxy_port])?;
             silent!(" ├─ HTTPS proxy: [Enabled]");
             run_cmd(&["-setsocksfirewallproxy", &interface, proxy_ip, &proxy_port])?;
             silent!(" └─ SOCKS proxy: [Enabled]");
-            silent!("\nPress `CTRL+C` to stop proxy\n");
         } else {
             run_cmd(&["-setwebproxystate", &interface, "off"])?;
             run_cmd(&["-setsecurewebproxystate", &interface, "off"])?;
@@ -108,12 +107,6 @@ impl NetworkManager {
             InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_REFRESH, std::ptr::null_mut(), 0);
         }
 
-        if enable {
-            silent!("\nPress `CTRL+C` to stop proxy\n");
-        } else {
-            silent!("\n");
-        }
-
         Ok(())
     }
 
@@ -149,7 +142,6 @@ impl NetworkManager {
             silent!(" ├─ HTTP proxy:  [Enabled]");
             silent!(" ├─ HTTPS proxy: [Enabled]");
             silent!(" └─ SOCKS proxy: [Enabled]");
-            silent!("\nPress `CTRL+C` to stop proxy\n");
         } else {
             run_gsettings(&["set", "org.gnome.system.proxy", "mode", "none"])?;
             silent!("\nProxy configuration has been [Disabled]\n");

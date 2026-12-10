@@ -1,7 +1,7 @@
 use crate::fingerprint::TlsFingerprint;
 use crate::models::SessionCtx;
 use crate::rand::SmallRng;
-use crate::settings::{CliArgs, EngineConfig, TlsClientHelloShapingConfig, TlsSplitMode, TtlStrategy};
+use crate::settings::{CliArgs, ProxyEngineConfig, TlsClientHelloShapingConfig, TlsSplitMode, TtlStrategy};
 use log::{debug, trace};
 use socket2::SockRef;
 use std::io;
@@ -117,13 +117,13 @@ impl TlsMangler {
     /// Фрагментация и отправка TLS-ClientHello + TTL-Limited Injection
     pub async fn tls_fragmentation(
         rng: &mut SmallRng,
-        args: &CliArgs,
-        config: &EngineConfig,
-        target: &mut TcpStream,
+        cli_args: &CliArgs,
+        proxy_config: &ProxyEngineConfig,
+        target_stream: &mut TcpStream,
         data: &[u8],
         session_ctx: &SessionCtx,
     ) -> Result<(), TlsManglerError> {
-        target.set_nodelay(true)?;
+        target_stream.set_nodelay(true)?;
 
         // 0x16 - Handshake, 0x03 - TLS 1.x
         if data.len() > 5
@@ -134,17 +134,17 @@ impl TlsMangler {
             debug!(
                 "[{session_ctx}] Starting TLS fragmentation for [{host}] (len: {}B, ttl_mode: {:?}, split_mode: {:?})",
                 data.len(),
-                args.tls_fake_ttl_mode,
-                args.tls_split_mode
+                cli_args.tls_fake_ttl_mode,
+                cli_args.tls_split_mode
             );
 
             let mut current_pos = 0;
             let total_len = data.len();
 
-            match args.tls_fake_ttl_mode {
+            match cli_args.tls_fake_ttl_mode {
                 TtlStrategy::Custom => {
-                    let ttl_to_use = u32::from(args.tls_fake_ttl_value);
-                    Self::inject_ttl_limited_packet(target, &data[0..5], ttl_to_use).await?;
+                    let ttl_to_use = u32::from(cli_args.tls_fake_ttl_value);
+                    Self::inject_ttl_limited_packet(target_stream, &data[0..5], ttl_to_use).await?;
                     current_pos = 5;
                     trace!("[{session_ctx}] [{host}] TTL-Limited Injection executed (TTL={ttl_to_use})");
                 }
@@ -153,14 +153,14 @@ impl TlsMangler {
                 }
             }
 
-            match args.tls_split_mode {
+            match cli_args.tls_split_mode {
                 TlsSplitMode::None => {
                     trace!("[{session_ctx}] Sending remaining data as-is (SplitMode: None)");
-                    target.write_all(&data[current_pos..]).await?;
+                    target_stream.write_all(&data[current_pos..]).await?;
                 }
                 TlsSplitMode::Sni => {
                     trace!("[{session_ctx}] Start fragmenting [{host}] using `SNI strategy` at range {sni_range:?}");
-                    let config = &config.tls_fragmentation_sni;
+                    let config = &proxy_config.tls_fragmentation_sni;
 
                     let (rand_jitter, rand_sni_offset) = (
                         rng.gen_range_u64(config.first_jitter_ms.0, config.first_jitter_ms.1),
@@ -177,15 +177,15 @@ impl TlsMangler {
 
                     // Отправляем данные от заголовка до начала критической зоны SNI
                     if min_critical_zone > current_pos {
-                        target.write_all(&data[current_pos..min_critical_zone]).await?;
-                        target.flush().await?;
+                        target_stream.write_all(&data[current_pos..min_critical_zone]).await?;
+                        target_stream.flush().await?;
                         tokio::time::sleep(std::time::Duration::from_millis(rand_jitter)).await;
                     }
 
                     // Фрагментируем критическую зону (SNI + окрестности) и отправляем
                     Self::write_in_chunks(
                         rng,
-                        target,
+                        target_stream,
                         &data[min_critical_zone..max_critical_zone],
                         config.chunk_size,
                         config.chunk_jitter_ms,
@@ -194,17 +194,23 @@ impl TlsMangler {
 
                     // Досылаем остаток TLS-пакета после критической зоны одним фрагментом
                     if max_critical_zone < total_len {
-                        target.write_all(&data[max_critical_zone..]).await?;
-                        target.flush().await?;
+                        target_stream.write_all(&data[max_critical_zone..]).await?;
+                        target_stream.flush().await?;
                     }
                 }
                 TlsSplitMode::Random => {
                     trace!("[{session_ctx}] Start fragmenting [{host}] using `Random` strategy");
-                    let config = &config.tls_fragmentation_random;
+                    let config = &proxy_config.tls_fragmentation_random;
 
                     // Фрагментируем и отправляем все данные (header отправлен ранее)
-                    Self::write_in_chunks(rng, target, &data[current_pos..], config.chunk_size, config.chunk_jitter_ms)
-                        .await?;
+                    Self::write_in_chunks(
+                        rng,
+                        target_stream,
+                        &data[current_pos..],
+                        config.chunk_size,
+                        config.chunk_jitter_ms,
+                    )
+                    .await?;
                 }
             }
 
@@ -217,8 +223,8 @@ impl TlsMangler {
             "[{session_ctx}] TLS fragmentation skipped: non-handshake or SNI missing (len: {} Bytes)",
             data.len()
         );
-        target.write_all(data).await?;
-        target.flush().await?;
+        target_stream.write_all(data).await?;
+        target_stream.flush().await?;
 
         Ok(())
     }

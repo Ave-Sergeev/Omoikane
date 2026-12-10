@@ -1,17 +1,11 @@
-use crate::http::HttpMangler;
-use crate::models::{HandshakeResult, ProtocolKind, ProxyTarget, TargetAddr};
-use crate::rand::SmallRng;
-use crate::settings::HttpSplitMode;
-use crate::{AppState, SessionCtx};
-use crate::{dns::DnsError, settings::TlsSplitMode, tls::TlsMangler};
-
-use futures_util::StreamExt;
-use futures_util::stream::FuturesUnordered;
-use log::{debug, info, trace, warn};
 use std::io::Error;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::sync::Arc;
+
+use futures_util::StreamExt;
+use futures_util::stream::FuturesUnordered;
+use log::{debug, info, trace, warn};
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, copy_bidirectional};
@@ -20,6 +14,15 @@ use tokio::pin;
 use tokio::time::error::Elapsed;
 use tokio::time::{Duration, Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
+
+use crate::http::HttpMangler;
+use crate::models::{HandshakeResult, ProtocolKind, ProxyTarget, TargetAddr};
+use crate::rand::SmallRng;
+use crate::settings::HttpSplitMode;
+use crate::settings::ProxyEngineConfig;
+use crate::telegram::TgProxyError;
+use crate::{AppState, SessionCtx};
+use crate::{dns::DnsError, settings::TlsSplitMode, tls::TlsMangler};
 
 #[derive(Error, Debug)]
 pub enum ProxyError {
@@ -40,6 +43,9 @@ pub enum ProxyError {
 
     #[error("DNS error: {0}")]
     Dns(#[from] DnsError),
+
+    #[error("Telegram proxy error: {0}")]
+    TgProxy(#[from] TgProxyError),
 }
 
 pub struct ProxyHandler;
@@ -53,22 +59,12 @@ impl ProxyHandler {
         cancel_token: CancellationToken,
         session_ctx: SessionCtx,
     ) -> Result<(), ProxyError> {
-        stream_in.set_nodelay(true)?;
-
         let mut rng = SmallRng::new();
+        let proxy_config = &state.settings.proxy_engine;
 
-        let engine = &state.settings.engine;
+        Self::configure_tcp_socket(&stream_in, proxy_config, "inbound", &session_ctx)?;
 
-        let socket_ref = socket2::SockRef::from(&stream_in);
-        let keepalive = socket2::TcpKeepalive::new()
-            .with_time(Duration::from_secs(engine.keepalive.time_secs))
-            .with_interval(Duration::from_secs(engine.keepalive.interval_secs))
-            .with_retries(engine.keepalive.retries);
-        if let Err(err) = socket_ref.set_tcp_keepalive(&keepalive) {
-            warn!("[{session_ctx}] Failed to set TCP Keepalive: {err}");
-        }
-
-        let mut reader = BufReader::with_capacity(engine.buffer_capacity, stream_in);
+        let mut reader = BufReader::with_capacity(proxy_config.buffer_capacity, stream_in);
 
         // Подсматриваем первый байт входящего потока
         let buf = reader.fill_buf().await?;
@@ -100,7 +96,7 @@ impl ProxyHandler {
         };
 
         let connect_res =
-            timeout(Duration::from_millis(state.settings.engine.connect_timeout_millis), connect_fut).await;
+            timeout(Duration::from_millis(state.settings.proxy_engine.connect_timeout_millis), connect_fut).await;
 
         let mut stream_out = match connect_res {
             Ok(Ok(stream)) => stream,
@@ -114,22 +110,13 @@ impl ProxyHandler {
             }
         };
 
+        Self::configure_tcp_socket(&stream_out, proxy_config, "outbound", &session_ctx)?;
+
         let remote_addr = stream_out
             .peer_addr()
             .map_or_else(|_| "Unknown".into(), |socket_addr| socket_addr.to_string());
 
-        let proto_name = match &protocol {
-            ProtocolKind::Http { is_tunnel, .. } => {
-                if *is_tunnel {
-                    "HTTP-TUNNEL"
-                } else {
-                    "HTTP"
-                }
-            }
-            ProtocolKind::Socks5 => "SOCKS5",
-        };
-
-        info!("[{session_ctx}] {proto_name} -> {host}:{port} (resolved: {remote_addr})");
+        info!("[{session_ctx}] {protocol} -> {host}:{port} (resolved: {remote_addr})");
 
         // Подтверждение клиенту и обработка первого пакета
         match protocol {
@@ -168,11 +155,11 @@ impl ProxyHandler {
 
         let mut stream_in = reader;
 
-        // Запускаем двунаправленный релей
+        // Запускаем двунаправленную передачу (bidirectional relay)
         debug!("[{session_ctx}] Starting bidirectional relay with {host}:{port}");
         let relay_task = copy_bidirectional(&mut stream_in, &mut stream_out);
 
-        let idle_timeout = Duration::from_secs(engine.tcp_idle_timeout_secs);
+        let idle_timeout = Duration::from_secs(proxy_config.tcp_idle_timeout_secs);
         let relay_fut = timeout(idle_timeout, relay_task);
 
         let outcome = tokio::select! {
@@ -193,6 +180,26 @@ impl ProxyHandler {
                 }
                 _ => debug!("[{session_ctx}] Relay error with {host}: {err}"),
             },
+        }
+
+        Ok(())
+    }
+
+    fn configure_tcp_socket(
+        stream: &TcpStream,
+        config: &ProxyEngineConfig,
+        direction: &str,
+        session_ctx: &SessionCtx,
+    ) -> std::io::Result<()> {
+        stream.set_nodelay(true)?;
+
+        let keepalive = socket2::TcpKeepalive::new()
+            .with_time(Duration::from_secs(config.keepalive.time_secs))
+            .with_interval(Duration::from_secs(config.keepalive.interval_secs))
+            .with_retries(config.keepalive.retries);
+
+        if let Err(err) = socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive) {
+            warn!("[{session_ctx}] Failed to set {direction} TCP Keepalive: {err}");
         }
 
         Ok(())
@@ -272,8 +279,8 @@ impl ProxyHandler {
         rng: &mut SmallRng,
         session_ctx: &SessionCtx,
     ) -> Result<(), ProxyError> {
-        let args = &state.settings.args;
-        let engine = &state.settings.engine;
+        let args = &state.settings.cli_args;
+        let engine = &state.settings.proxy_engine;
 
         // Вычитываем полную TLS-record (ожидаем ClientHello)
         let mut tls_record = TlsMangler::read_full_record(reader)
@@ -319,10 +326,10 @@ impl ProxyHandler {
         rng: &mut SmallRng,
         session_ctx: &SessionCtx,
     ) -> Result<(), ProxyError> {
-        let args = &state.settings.args;
-        let engine = &state.settings.engine;
+        let cli_args = &state.settings.cli_args;
+        let proxy_config = &state.settings.proxy_engine;
 
-        match args.http_split_mode {
+        match cli_args.http_split_mode {
             HttpSplitMode::None => {
                 debug!(
                     "[{session_ctx}] Forwarding HTTP headers without fragmentation ({} bytes)",
@@ -350,7 +357,7 @@ impl ProxyHandler {
                 // Фрагментируем и отправляем HTTP-headers
                 HttpMangler::send_split_request(
                     rng,
-                    &engine.http_fragmentation,
+                    &proxy_config.http_fragmentation,
                     stream_out,
                     &modified_headers,
                     session_ctx,
@@ -417,45 +424,6 @@ impl ProxyHandler {
         }
 
         Ok(())
-    }
-
-    async fn read_http_headers(reader: &mut BufReader<TcpStream>) -> Result<Vec<u8>, ProxyError> {
-        let mut header_buffer = Vec::new();
-        let mut line = String::new();
-
-        loop {
-            line.clear();
-            match reader.read_line(&mut line).await {
-                Ok(0) => break,
-                Err(ref err) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
-                Err(err) => return Err(err.into()),
-                Ok(_) => {
-                    header_buffer.extend_from_slice(line.as_bytes());
-                    if line == "\r\n" || line == "\n" {
-                        break;
-                    }
-                }
-            }
-        }
-
-        Ok(header_buffer)
-    }
-
-    fn looks_like_http(buf: &[u8]) -> bool {
-        const HTTP_METHODS: &[&[u8]] = &[
-            b"GET ",
-            b"POST ",
-            b"HEAD ",
-            b"PUT ",
-            b"DELETE ",
-            b"OPTIONS ",
-            b"PATCH ",
-            b"CONNECT ",
-        ];
-
-        HTTP_METHODS
-            .iter()
-            .any(|method| buf.len() >= method.len() && buf.starts_with(method))
     }
 
     async fn handshake_socks5(
@@ -555,29 +523,8 @@ impl ProxyHandler {
         })
     }
 
-    /// Чередует IPv6 и IPv4 адреса согласно RFC 8305 (Happy Eyeballs)
-    fn interleave_addrs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
-        let (v6, v4): (Vec<_>, Vec<_>) = addrs.into_iter().partition(SocketAddr::is_ipv6);
-        let mut result = Vec::with_capacity(v6.len() + v4.len());
-        let (mut i6, mut i4) = (v6.into_iter(), v4.into_iter());
-
-        loop {
-            match (i6.next(), i4.next()) {
-                (Some(a6), Some(a4)) => {
-                    result.push(a6);
-                    result.push(a4);
-                }
-                (Some(a6), None) => result.push(a6),
-                (None, Some(a4)) => result.push(a4),
-                (None, None) => break,
-            }
-        }
-
-        result
-    }
-
     /// Параллельное открытие соединений (Happy Eyeballs) для выбора рабочего маршрута
-    pub async fn race_connect(
+    async fn race_connect(
         raw_addrs: Vec<SocketAddr>,
         host: &str,
         port: u16,
@@ -619,7 +566,6 @@ impl ProxyHandler {
                 result = attempts.next() => {
                     match result {
                         Some((Ok(stream), addr)) => {
-                            let _ = stream.set_nodelay(true);
                             debug!("[{session_ctx}] Connected to {host}:{port} via {addr}");
                             return Ok(stream);
                         }
@@ -642,6 +588,66 @@ impl ProxyHandler {
 
         warn!("[{session_ctx}] All connection attempts failed for {host}:{port}: {last_err}");
         Err(DnsError::ConnectionFailed(last_err))
+    }
+
+    async fn read_http_headers(reader: &mut BufReader<TcpStream>) -> Result<Vec<u8>, ProxyError> {
+        let mut header_buffer = Vec::new();
+        let mut line = String::new();
+
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) => break,
+                Err(ref err) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(err) => return Err(err.into()),
+                Ok(_) => {
+                    header_buffer.extend_from_slice(line.as_bytes());
+                    if line == "\r\n" || line == "\n" {
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok(header_buffer)
+    }
+
+    /// Чередует IPv6 и IPv4 адреса согласно RFC 8305 (Happy Eyeballs)
+    fn interleave_addrs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+        let (v6, v4): (Vec<_>, Vec<_>) = addrs.into_iter().partition(SocketAddr::is_ipv6);
+        let mut result = Vec::with_capacity(v6.len() + v4.len());
+        let (mut i6, mut i4) = (v6.into_iter(), v4.into_iter());
+
+        loop {
+            match (i6.next(), i4.next()) {
+                (Some(a6), Some(a4)) => {
+                    result.push(a6);
+                    result.push(a4);
+                }
+                (Some(a6), None) => result.push(a6),
+                (None, Some(a4)) => result.push(a4),
+                (None, None) => break,
+            }
+        }
+
+        result
+    }
+
+    fn looks_like_http(buf: &[u8]) -> bool {
+        const HTTP_METHODS: &[&[u8]] = &[
+            b"GET ",
+            b"POST ",
+            b"HEAD ",
+            b"PUT ",
+            b"DELETE ",
+            b"OPTIONS ",
+            b"PATCH ",
+            b"CONNECT ",
+        ];
+
+        HTTP_METHODS
+            .iter()
+            .any(|method| buf.len() >= method.len() && buf.starts_with(method))
     }
 
     fn extract_target(buffer: &[u8]) -> Result<ProxyTarget, ProxyError> {
