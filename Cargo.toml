@@ -1,28 +1,40 @@
 [package]
 name = "omoikane"
-version = "1.5.1"
+version = "1.6.0"
 authors = ["Ave-Sergeev"]
 license = "Apache-2.0"
 edition = "2024"
 publish = false
 
 [dependencies]
+hex = "0.4"
+aes = "0.9.4"
 log = "0.4.35"
+ctr = "0.10.1"
+sha2 = "0.11.3"
+rustls = "0.23"
 config = "0.15.27"
 anyhow = "1.0.105"
 httparse = "1.10.1"
 thiserror = "2.0.21"
+tokio-rustls = "0.26"
 tls-parser = "0.12.2"
 serde_json = "1.0.157"
-env_logger = "0.11.12"
+env_logger = "0.11.13"
+webpki-roots = "1.0.12"
 text-to-ascii-art = "0.1.10"
 clap = { version = "4.6.10", features = ["derive"] }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 colored = { version = "3.1.1", default-features = false }
 socket2 = { version = "0.6.5", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false }
+tokio-tungstenite = { version = "0.30", features = [
+    "rustls-tls-webpki-roots"
+] }
 futures-util = { version = "0.3.34", default-features = false, features = [
     "alloc",
+    "sink",
+    "std"
 ] }
 tokio = { version = "1.54.1", features = [
     "rt-multi-thread",
@@ -32,7 +44,7 @@ tokio = { version = "1.54.1", features = [
 ] }
 hickory-resolver = { version = "0.26.4", features = [
     "tokio",
-    # криптопровайдер aws-lc-rs (можно заменить на ring)
+    # криптопровайдер aws-lc-rs (можно заменить на -ring)
     "h3-aws-lc-rs", # DoH3
     "tls-aws-lc-rs", # DoT
     "quic-aws-lc-rs", # DoQ

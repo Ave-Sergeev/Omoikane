@@ -1,10 +1,3 @@
-use crate::http::HttpMangler;
-use crate::models::{HandshakeResult, ProtocolKind, ProxyTarget, TargetAddr};
-use crate::rand::SmallRng;
-use crate::settings::HttpSplitMode;
-use crate::{AppState, SessionCtx};
-use crate::{dns::DnsError, settings::TlsSplitMode, tls::TlsMangler};
-
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use log::{debug, info, trace, warn};
@@ -20,6 +13,14 @@ use tokio::pin;
 use tokio::time::error::Elapsed;
 use tokio::time::{Duration, Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
+
+use crate::http::HttpMangler;
+use crate::models::{HandshakeResult, ProtocolKind, ProxyTarget, TargetAddr};
+use crate::rand::SmallRng;
+use crate::settings::HttpSplitMode;
+use crate::telegram::TgProxyError;
+use crate::{AppState, SessionCtx};
+use crate::{dns::DnsError, settings::TlsSplitMode, tls::TlsMangler};
 
 #[derive(Error, Debug)]
 pub enum ProxyError {
@@ -40,6 +41,9 @@ pub enum ProxyError {
 
     #[error("DNS error: {0}")]
     Dns(#[from] DnsError),
+
+    #[error("Telegram proxy error: {0}")]
+    TgProxy(#[from] TgProxyError),
 }
 
 pub struct ProxyHandler;

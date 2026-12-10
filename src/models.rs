@@ -1,8 +1,43 @@
+use aes::Aes256;
+use ctr::Ctr128BE;
+use std::collections::HashMap;
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+use tokio::sync::RwLock;
 
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+
+pub type Aes256Ctr = Ctr128BE<Aes256>;
+
+pub struct CryptoBridge {
+    pub client_dec: Aes256Ctr,   // Расшифровывает поток от клиента (с secret)
+    pub client_enc: Aes256Ctr,   // Шифрует ответы для клиента (с secret)
+    pub upstream_enc: Aes256Ctr, // Шифрует поток к Telegram WS (без secret)
+    pub upstream_dec: Aes256Ctr, // Расшифровывает ответы от Telegram WS (без secret)
+}
+
+pub enum ConnectionKind {
+    Proxy,
+    Mtproto,
+}
+
+pub type TgDcCache = Arc<RwLock<HashMap<DcKey, TgRouteTarget>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DcKey {
+    pub dc_id: i16,
+    pub is_media: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct TgRouteTarget {
+    pub ip: IpAddr,          // конкретный IPv4-адрес сервера
+    pub sni_host: String,    // доменное имя (pluto.web.telegram.org или kws2.web.telegram.org)
+    pub updated_at: Instant, // временная метка создания/обновления записи
+}
 
 pub struct TargetAddr {
     pub host: String,

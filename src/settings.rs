@@ -147,6 +147,11 @@ pub struct RawCliArgs {
     #[arg(long = "tls-fingerprint-entropy", help_heading = "HTTPS")]
     #[serde(rename = "args.tls_fingerprint_entropy", skip_serializing_if = "Option::is_none")]
     pub tls_fingerprint_entropy: Option<bool>,
+
+    /// Включение прокси для Telegram: "true", "false".
+    #[arg(long = "tg-proxy-enabled", help_heading = "TELEGRAM")]
+    #[serde(rename = "args.tg_proxy_enabled", skip_serializing_if = "Option::is_none")]
+    pub tg_proxy_enabled: Option<bool>,
 }
 
 impl From<RawCliArgs> for CliArgs {
@@ -165,6 +170,9 @@ impl From<RawCliArgs> for CliArgs {
             tls_fake_ttl_mode: raw.tls_fake_ttl_mode.unwrap_or(default.tls_fake_ttl_mode),
             tls_fake_ttl_value: raw.tls_fake_ttl_value.unwrap_or(default.tls_fake_ttl_value),
             tls_fingerprint_entropy: raw.tls_fingerprint_entropy.unwrap_or(default.tls_fingerprint_entropy),
+            tg_proxy_ip: default.tg_proxy_ip,
+            tg_proxy_port: default.tg_proxy_port,
+            tg_proxy_enabled: raw.tg_proxy_enabled.unwrap_or(default.tg_proxy_enabled),
         }
     }
 }
@@ -183,6 +191,9 @@ pub struct CliArgs {
     pub tls_fake_ttl_mode: TtlStrategy,
     pub tls_fake_ttl_value: u8,
     pub tls_fingerprint_entropy: bool,
+    pub tg_proxy_ip: String,
+    pub tg_proxy_port: u16,
+    pub tg_proxy_enabled: bool,
 }
 
 impl Default for CliArgs {
@@ -200,6 +211,9 @@ impl Default for CliArgs {
             tls_fake_ttl_mode: TtlStrategy::None,
             tls_fake_ttl_value: 0,
             tls_fingerprint_entropy: false,
+            tg_proxy_ip: "127.0.0.1".into(),
+            tg_proxy_port: 1443,
+            tg_proxy_enabled: false,
         }
     }
 }
