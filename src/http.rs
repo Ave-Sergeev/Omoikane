@@ -1,11 +1,13 @@
-use crate::models::SessionCtx;
-use crate::rand::SmallRng;
-use crate::settings::HttpFragmentationConfig;
-use log::{debug, trace};
 use std::io;
+
+use log::{debug, trace};
 use thiserror::Error;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
+
+use crate::models::SessionCtx;
+use crate::rand::SmallRng;
+use crate::settings::HttpFragmentationConfig;
 
 #[derive(Error, Debug)]
 pub enum HttpManglerError {

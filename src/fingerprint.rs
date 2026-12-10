@@ -1,5 +1,6 @@
-use crate::{rand::SmallRng, settings::TlsClientHelloShapingConfig};
 use log::trace;
+
+use crate::{rand::SmallRng, settings::TlsClientHelloShapingConfig};
 
 struct TlsContext<'a> {
     has_sni: bool,

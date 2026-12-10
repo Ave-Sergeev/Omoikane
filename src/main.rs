@@ -1,20 +1,25 @@
-use crate::{
-    dns::DnsResolver,
-    models::SessionCtx,
-    network_manager::NetworkManager,
-    proxy::ProxyHandler,
-    settings::{CliArgs, LogLevel, Settings, TlsSplitMode, TtlStrategy},
-};
+use std::future::pending;
+use std::sync::Arc;
 
+use anyhow::Result;
 use colored::{Color, Colorize};
 use env_logger::Builder;
 use log::{LevelFilter, debug, error, info, warn};
-use std::sync::Arc;
 use text_to_ascii_art::to_art;
-use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
-use tokio::time::Duration;
+use tokio::time::{Duration, sleep};
+use tokio::{net::TcpListener, time::timeout};
 use tokio_util::sync::CancellationToken;
+
+use crate::settings::ProxyEngineConfig;
+use crate::{
+    dns::DnsResolver,
+    models::{ConnectionKind, SessionCtx},
+    network_manager::NetworkManager,
+    proxy::{ProxyError, ProxyHandler},
+    settings::{CliArgs, LogLevel, Settings, TlsSplitMode, TtlStrategy},
+    telegram::TgMangler,
+};
 
 mod dns;
 mod fingerprint;
@@ -25,42 +30,70 @@ mod network_manager;
 mod proxy;
 mod rand;
 mod settings;
+mod telegram;
 mod tls;
 
-struct AppState {
+const MTPROTO_LABEL: &str = "MTProto";
+const HTTP_SOCKS_LABEL: &str = "HTTP/SOCKS";
+
+pub type SharedState = Arc<AppState>;
+
+pub struct AppState {
     settings: Settings,
+    tg_mangler: Option<TgMangler>,
     dns_resolver: DnsResolver,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let settings = Settings::new()?;
-    let cli_args = settings.args.clone();
-    let engine_config = &settings.engine;
+struct ProxyModeGuard<'a>(&'a CliArgs);
 
-    let max_connections = engine_config.max_concurrent_connections;
-    let session_duration = Duration::from_secs(engine_config.max_session_duration_secs);
-    let shutdown_timeout = Duration::from_secs(engine_config.shutdown_grace_period_secs);
+impl Drop for ProxyModeGuard<'_> {
+    fn drop(&mut self) {
+        if let Err(err) = NetworkManager::set_proxy_mode(self.0, false) {
+            error!("Failed to disable system proxy mode on drop: {err}");
+        } else {
+            debug!("System proxy mode disabled");
+        }
+    }
+}
+
+#[tokio::main]
+#[allow(clippy::too_many_lines)]
+async fn main() -> Result<()> {
+    let settings = Settings::new()?;
+    let cli_args = &settings.cli_args;
+    let proxy_config = &settings.proxy_engine;
 
     init_logger(&cli_args.log_level);
 
-    display_app_info(&cli_args);
+    display_app_info(cli_args, proxy_config);
 
-    NetworkManager::set_proxy_mode(&cli_args, true)
+    let dns_resolver = DnsResolver::new(cli_args, &proxy_config.dns_resolver)?;
+
+    let listener = bind_listener(&cli_args.ip, cli_args.port, HTTP_SOCKS_LABEL).await?;
+
+    let (tg_mangler, mtproto_listener) = if cli_args.mtp_proxy_enabled {
+        let mangler = TgMangler::new(&proxy_config.telegram);
+
+        let mtp_listener = bind_listener(&cli_args.mtp_ip, cli_args.mtp_port, MTPROTO_LABEL).await?;
+
+        (Some(mangler), Some(mtp_listener))
+    } else {
+        (None, None)
+    };
+
+    let max_connections = proxy_config.max_concurrent_connections;
+    let session_duration = Duration::from_secs(proxy_config.max_session_duration_secs);
+    let shutdown_timeout = Duration::from_secs(proxy_config.shutdown_grace_period_secs);
+
+    let app_state = Arc::new(AppState {
+        settings,
+        tg_mangler,
+        dns_resolver,
+    });
+
+    NetworkManager::set_proxy_mode(&app_state.settings.cli_args, true)
         .inspect_err(|err| error!("Failed to enable system proxy mode: {err}"))?;
-
-    let dns_resolver = DnsResolver::new(&cli_args, &engine_config.dns_resolver)?;
-
-    let addr = format!("{}:{}", cli_args.ip, cli_args.port);
-    debug!("Binding TCP listener to {addr}...");
-    let listener = TcpListener::bind(&addr).await.inspect_err(|err| {
-        error!("Failed to bind TCP listener to {addr}: {err}");
-        let _ = NetworkManager::set_proxy_mode(&cli_args, false);
-    })?;
-
-    info!("Listener is running on: {addr}");
-
-    let app_state = Arc::new(AppState { settings, dns_resolver });
+    let proxy_guard = ProxyModeGuard(&app_state.settings.cli_args);
 
     // Ограничение количества одновременных соединений (чтоб не исчерпать файловые дескрипторы)
     let connection_pool = Arc::new(Semaphore::new(max_connections));
@@ -69,7 +102,7 @@ async fn main() -> anyhow::Result<()> {
     spawn_shutdown_handler(cancel_token.clone());
 
     loop {
-        let (stream_in, peer_addr) = tokio::select! {
+        let (stream_in, peer_addr, connection_kind) = tokio::select! {
             biased;
             () = cancel_token.cancelled() => {
               debug!("Accept loop interrupted by cancellation token");
@@ -77,10 +110,25 @@ async fn main() -> anyhow::Result<()> {
             },
             res = listener.accept() => {
                 match res {
-                    Ok((stream, addr)) => (stream, addr),
+                    Ok((stream, addr)) => (stream, addr, ConnectionKind::Proxy),
                     Err(err) => {
                         error!("Accept error: {err}");
-                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        sleep(Duration::from_millis(500)).await;
+                        continue;
+                    }
+                }
+            },
+            res = async {
+              match &mtproto_listener {
+                    Some(l) => l.accept().await,
+                    None => pending().await,
+                }
+            } => {
+                match res {
+                    Ok((stream, addr)) => (stream, addr, ConnectionKind::Mtproto),
+                    Err(err) => {
+                        error!("MTProto accept error: {err}");
+                        sleep(Duration::from_millis(500)).await;
                         continue;
                     }
                 }
@@ -119,10 +167,25 @@ async fn main() -> anyhow::Result<()> {
                 () = task_token.cancelled() => {
                     debug!("[{session_ctx}] Session aborted due to server shutdown");
                 }
-                result = tokio::time::timeout(
-                    session_duration,
-                    ProxyHandler::handle_connection(stream_in, state_clone, task_token.clone(), session_ctx),
-                ) => {
+                result = async {
+                    match connection_kind {
+                        ConnectionKind::Proxy => {
+                            timeout(
+                                session_duration,
+                                ProxyHandler::handle_connection(stream_in, state_clone, task_token.clone(), session_ctx),
+                            )
+                            .await
+                        }
+                        ConnectionKind::Mtproto => {
+                            timeout(
+                                  session_duration,
+                                  TgMangler::handle_mtproto_client(stream_in, state_clone, session_ctx),
+                              )
+                              .await
+                              .map(|res| res.map_err(ProxyError::from))
+                        }
+                    }
+                } => {
                   match result {
                           Ok(Ok(())) => {
                               debug!("[{session_ctx}] Session completed normally");
@@ -139,13 +202,25 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
+    drop(proxy_guard);
+
     graceful_shutdown(&connection_pool, max_connections, shutdown_timeout).await;
 
-    NetworkManager::set_proxy_mode(&cli_args, false)
-        .inspect_err(|err| error!("Failed to disable system proxy mode: {err}"))?;
-    debug!("System proxy mode disabled. Exiting main");
-
     Ok(())
+}
+
+/// Инициализация и привязка listener к адресу (host:port)
+async fn bind_listener(ip: &str, port: u16, label: &str) -> Result<TcpListener> {
+    let addr = format!("{ip}:{port}");
+    debug!("Binding TCP listener ({label}) to {addr}...");
+
+    let listener = TcpListener::bind(&addr).await.inspect_err(|err| {
+        error!("Failed to bind TCP listener ({label}) to {addr}: {err}");
+    })?;
+
+    info!("Listener ({label}) is running on: {addr}");
+
+    Ok(listener)
 }
 
 /// Мягкое завершение всех активных соединений в пределах `shutdown_timeout`
@@ -162,7 +237,7 @@ async fn graceful_shutdown(connection_pool: &Semaphore, max_connections: usize, 
 
     let shutdown_wait = connection_pool.acquire_many(max_concurrent_conn);
 
-    if tokio::time::timeout(shutdown_timeout, shutdown_wait).await.is_ok() {
+    if timeout(shutdown_timeout, shutdown_wait).await.is_ok() {
         info!("All connections closed. Shutdown complete!");
     } else {
         let remaining = max_connections.saturating_sub(connection_pool.available_permits());
@@ -189,19 +264,16 @@ fn init_logger(log_level: &LogLevel) {
         LogLevel::Debug => LevelFilter::Debug,
         LogLevel::Trace => LevelFilter::Trace,
     };
+
     Builder::new()
-        .filter_level(LevelFilter::Info) // Для dependency
+        .filter_level(LevelFilter::Info) // Для Dependency
         .filter_module("omoikane", level)
         .format_timestamp_millis()
         .init();
 }
 
 /// Отрисовка баннера (ASCII-art) и текущих настроек в терминале
-fn display_app_info(args: &CliArgs) {
-    if args.silent {
-        return;
-    }
-
+fn display_app_info(args: &CliArgs, proxy_config: &ProxyEngineConfig) {
     if let Ok(banner) = to_art("OMOIKANE".to_string(), "standard", 0, 0, 0) {
         let colors = [
             Color::BrightCyan,
@@ -214,10 +286,11 @@ fn display_app_info(args: &CliArgs) {
 
         for (i, line) in banner.lines().enumerate() {
             let color = colors[i % colors.len()];
-            println!("{}", line.color(color).bold());
+            silent!("{}", line.color(color).bold());
         }
     }
 
+    let mtp_status = if args.mtp_proxy_enabled { " (Active)" } else { " (N/A)" };
     let fingerprint_entropy_display = if args.tls_fingerprint_entropy { "True" } else { "False" };
     let (fake_ttl_mode_display, fake_ttl_value_display) = if matches!(args.tls_split_mode, TlsSplitMode::None) {
         ("N/A".to_string(), "N/A".to_string())
@@ -232,19 +305,28 @@ fn display_app_info(args: &CliArgs) {
         (mode, value)
     };
 
-    println!("\nAPP:");
-    println!("  • {:<16} : {}", "IP", args.ip);
-    println!("  • {:<16} : {}", "PORT", args.port);
-    println!("  • {:<16} : {:?}", "LOG LEVEL", args.log_level);
-    println!("DNS:");
-    println!("  • {:<16} : {:?}", "MODE", args.dns_mode);
-    println!("  • {:<16} : {:?}", "QTYPE", args.dns_qtype);
-    println!("  • {:<16} : {:?}", "PROVIDER", args.dns_provider);
-    println!("HTTP:");
-    println!("  • {:<16} : {:?}", "SPLIT MODE", args.http_split_mode);
-    println!("HTTPS (TLS):");
-    println!("  • {:<16} : {:?}", "SPLIT MODE", args.tls_split_mode);
-    println!("  • {:<16} : {}", "FAKE TTL MODE", fake_ttl_mode_display);
-    println!("  • {:<16} : {}", "FAKE TTL VALUE", fake_ttl_value_display);
-    println!("  • {:<16} : {}", "FINGERPRINT ENTROPY", fingerprint_entropy_display);
+    let mtp_proxy_uri_display = if args.mtp_proxy_enabled {
+        let uri = TgMangler::apply_proxy_uri(&args.mtp_ip, args.mtp_port, &proxy_config.telegram.secret);
+        format!("MTPROTO CONNECT URI: {uri}")
+    } else {
+        String::new()
+    };
+
+    silent!("\nAPP:");
+    silent!("  • {:<22} : {:?}", "LOG LEVEL", args.log_level);
+    silent!("NETWORK:");
+    silent!("  • {:<22} : {}:{}{}", "LISTENER (HTTP/SOCKS)", args.ip, args.port, " (Active) ");
+    silent!("  • {:<22} : {}:{}{}", "LISTENER (MTPROTO)", args.mtp_ip, args.mtp_port, mtp_status);
+    silent!("DNS:");
+    silent!("  • {:<22} : {:?}", "MODE", args.dns_mode);
+    silent!("  • {:<22} : {:?}", "QTYPE", args.dns_qtype);
+    silent!("  • {:<22} : {:?}", "PROVIDER", args.dns_provider);
+    silent!("HTTP:");
+    silent!("  • {:<22} : {:?}", "SPLIT MODE", args.http_split_mode);
+    silent!("HTTPS (TLS):");
+    silent!("  • {:<22} : {:?}", "SPLIT MODE", args.tls_split_mode);
+    silent!("  • {:<22} : {}", "FAKE TTL MODE", fake_ttl_mode_display);
+    silent!("  • {:<22} : {}", "FAKE TTL VALUE", fake_ttl_value_display);
+    silent!("  • {:<22} : {}", "FINGERPRINT ENTROPY", fingerprint_entropy_display);
+    silent!("\n{mtp_proxy_uri_display}\n");
 }

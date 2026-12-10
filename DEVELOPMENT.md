@@ -34,6 +34,20 @@
     ~/<path_to_binary_file> [аргументы]
     ```
 
+### Сборка проектов под разные ОС
+
+- MacOS
+  - Apple Silicon (M1/M2/M3):
+    cargo build --profile release-lto --target aarch64-apple-darwin
+  - Intel:
+    cargo build --profile release-lto --target x86_64-apple-darwin
+
+- Linux универсальный бинарник (Ubuntu, Debian, CentOS, Alpine)
+  cargo zigbuild --profile release-lto --target x86_64-unknown-linux-musl
+
+- Windows (Windows Target MSVC)
+  cargo xwin build --profile release-lto --target x86_64-pc-windows-msvc
+
 ### Детали реализации
 
 [...]

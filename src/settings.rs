@@ -1,7 +1,8 @@
+use std::sync::OnceLock;
+
 use clap::{Parser, ValueEnum};
 use config::Config;
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
 use thiserror::Error;
 
 static ARGS: OnceLock<CliArgs> = OnceLock::new();
@@ -88,73 +89,92 @@ pub struct RawCliArgs {
     #[serde(skip)]
     pub config_path: Option<std::path::PathBuf>,
 
-    /// IP-адрес для прослушивания.
-    #[arg(short = 'i', long = "ip", help_heading = "APP")]
-    #[serde(rename = "args.ip", skip_serializing_if = "Option::is_none")]
+    /// IP-адрес для прослушивания `HTTP/SOCKS`.
+    #[arg(short = 'i', long = "ip", help_heading = "NETWORK")]
+    #[serde(rename = "cli_args.ip", skip_serializing_if = "Option::is_none")]
     pub ip: Option<String>,
 
-    /// Порт для приема входящих соединений.
-    #[arg(short = 'p', long = "port", help_heading = "APP")]
-    #[serde(rename = "args.port", skip_serializing_if = "Option::is_none")]
+    /// Порт для для прослушивания `HTTP/SOCKS`.
+    #[arg(short = 'p', long = "port", help_heading = "NETWORK")]
+    #[serde(rename = "cli_args.port", skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+
+    /// IP-адрес для прослушивания `MTProto`.
+    #[arg(long = "mtp-ip", help_heading = "NETWORK")]
+    #[serde(rename = "cli_args.mtp_ip", skip_serializing_if = "Option::is_none")]
+    pub mtp_ip: Option<String>,
+
+    /// Порт для для прослушивания `MTProto`.
+    #[arg(long = "mtp-port", help_heading = "NETWORK")]
+    #[serde(rename = "cli_args.mtp_port", skip_serializing_if = "Option::is_none")]
+    pub mtp_port: Option<u16>,
+
+    /// Включение прокси для `MTProto` (Telegram): "true", "false".
+    #[arg(long = "mtp-proxy-enabled", help_heading = "NETWORK")]
+    #[serde(rename = "cli_args.mtp_proxy_enabled", skip_serializing_if = "Option::is_none")]
+    pub mtp_proxy_enabled: Option<bool>,
 
     /// Режим "тишины": не выводить ASCII-art (баннер) и информационные сообщения в терминал.
     #[arg(short = 's', long = "silent", num_args = 0..=1, default_missing_value = "true", value_parser = clap::value_parser!(bool), help_heading = "APP")]
-    #[serde(rename = "args.silent", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.silent", skip_serializing_if = "Option::is_none")]
     pub silent: Option<bool>,
 
     /// Уровень детализации логов: "off", "error", "warn", "info", "debug", "trace".
     #[arg(short = 'l', long = "log-level", help_heading = "APP")]
-    #[serde(rename = "args.log_level", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.log_level", skip_serializing_if = "Option::is_none")]
     pub log_level: Option<LogLevel>,
 
     /// Режим работы `DNS`: "plain", "dot" (DNS-over-TLS), "doq" (DNS-over-QUIC), "doh" (DNS-over-HTTPS), "doh3" (DNS-over-HTTP/3).
     #[arg(value_enum, long = "dns-mode", help_heading = "DNS")]
-    #[serde(rename = "args.dns_mode", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.dns_mode", skip_serializing_if = "Option::is_none")]
     pub dns_mode: Option<DnsMode>,
 
     /// Провайдер `DNS`: "google", "cloudflare", "quad9".
     #[arg(value_enum, long = "dns-provider", help_heading = "DNS")]
-    #[serde(rename = "args.dns_provider", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.dns_provider", skip_serializing_if = "Option::is_none")]
     pub dns_provider: Option<DnsProvider>,
 
     /// Тип запрашиваемых записей: "ipv4", "ipv6", "all".
     #[arg(value_enum, long = "dns-qtype", help_heading = "DNS")]
-    #[serde(rename = "args.dns_qtype", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.dns_qtype", skip_serializing_if = "Option::is_none")]
     pub dns_qtype: Option<DnsQType>,
 
     /// Способ фрагментации `HTTP`: "none", "fragment".
     #[arg(value_enum, long = "http-split-mode", help_heading = "HTTP")]
-    #[serde(rename = "args.http_split_mode", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.http_split_mode", skip_serializing_if = "Option::is_none")]
     pub http_split_mode: Option<HttpSplitMode>,
 
     /// Способ фрагментации `TLS-ClientHello`: "none", "sni", "random".
     #[arg(value_enum, long = "tls-split-mode", help_heading = "HTTPS")]
-    #[serde(rename = "args.tls_split_mode", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.tls_split_mode", skip_serializing_if = "Option::is_none")]
     pub tls_split_mode: Option<TlsSplitMode>,
 
     /// Стратегия ограничения дистанции (TTL) для фейк-пакета: "none", "custom".
     #[arg(value_enum, long = "tls-fake-ttl-mode", help_heading = "HTTPS")]
-    #[serde(rename = "args.tls_fake_ttl_mode", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.tls_fake_ttl_mode", skip_serializing_if = "Option::is_none")]
     pub tls_fake_ttl_mode: Option<TtlStrategy>,
 
     /// Количество хопов (прыжков), через которое фейк-пакет будет отброшен (для стратегии "custom").
     #[arg(long = "tls-fake-ttl-value", value_parser = clap::value_parser!(u8).range(0..=255), help_heading = "HTTPS")]
-    #[serde(rename = "args.tls_fake_ttl_value", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.tls_fake_ttl_value", skip_serializing_if = "Option::is_none")]
     pub tls_fake_ttl_value: Option<u8>,
 
     /// Динамическое изменение отпечатка (fingerprint) путем повышения энтропии TLS-Handshake (GREASE & Padding): "true", "false".
     #[arg(long = "tls-fingerprint-entropy", help_heading = "HTTPS")]
-    #[serde(rename = "args.tls_fingerprint_entropy", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "cli_args.tls_fingerprint_entropy", skip_serializing_if = "Option::is_none")]
     pub tls_fingerprint_entropy: Option<bool>,
 }
 
 impl From<RawCliArgs> for CliArgs {
     fn from(raw: RawCliArgs) -> Self {
         let default = CliArgs::default();
+
         Self {
             ip: raw.ip.unwrap_or(default.ip),
             port: raw.port.unwrap_or(default.port),
+            mtp_ip: raw.mtp_ip.unwrap_or(default.mtp_ip),
+            mtp_port: raw.mtp_port.unwrap_or(default.mtp_port),
+            mtp_proxy_enabled: raw.mtp_proxy_enabled.unwrap_or(default.mtp_proxy_enabled),
             silent: raw.silent.unwrap_or(default.silent),
             log_level: raw.log_level.unwrap_or(default.log_level),
             dns_mode: raw.dns_mode.unwrap_or(default.dns_mode),
@@ -173,6 +193,9 @@ impl From<RawCliArgs> for CliArgs {
 pub struct CliArgs {
     pub ip: String,
     pub port: u16,
+    pub mtp_ip: String,
+    pub mtp_port: u16,
+    pub mtp_proxy_enabled: bool,
     pub silent: bool,
     pub log_level: LogLevel,
     pub dns_mode: DnsMode,
@@ -190,6 +213,9 @@ impl Default for CliArgs {
         Self {
             ip: "127.0.0.1".into(),
             port: 8080,
+            mtp_ip: "127.0.0.1".into(),
+            mtp_port: 1443,
+            mtp_proxy_enabled: false,
             silent: false,
             log_level: LogLevel::Info,
             dns_mode: DnsMode::Plain,
@@ -364,6 +390,35 @@ impl Default for DnsResolverConfig {
     }
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct TelegramProxyConfig {
+    /// Время жизни кэша (сек).
+    pub cache_ttl_sec: u64,
+    /// Тайм-аут прогрева кэша (мс).
+    pub cache_warmup_timeout_ms: u64,
+    /// Тайм-аут установки TCP-соединения (мс).
+    pub tcp_stream_timeout_ms: u64,
+    /// Тайм-аут TLS-соединения (мс).
+    pub tls_stream_timeout_ms: u64,
+    /// Тайм-аут WebSocket-соединения (мс).
+    pub ws_stream_timeout_ms: u64,
+    /// Секретный ключ для `MTProxy` (32 hex-символа).
+    pub secret: String,
+}
+
+impl Default for TelegramProxyConfig {
+    fn default() -> Self {
+        Self {
+            cache_ttl_sec: 300,
+            cache_warmup_timeout_ms: 800,
+            tcp_stream_timeout_ms: 2000,
+            tls_stream_timeout_ms: 2000,
+            ws_stream_timeout_ms: 2000,
+            secret: "0123456789abcdef0123456789abcdef".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServerOrdStrategyConfig {
@@ -381,7 +436,7 @@ pub enum UseHostsFileConfig {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct EngineConfig {
+pub struct ProxyEngineConfig {
     /// Размер буфера для чтения HTTP-заголовков и данных.
     pub buffer_capacity: usize,
     /// Предел неактивности TCP-соединения.
@@ -409,18 +464,21 @@ pub struct EngineConfig {
     pub tls_fragmentation_random: TlsFragmentationRandomConfig,
     /// Настройки формирования TLS-ClientHello.
     pub tls_client_hello_shaping: TlsClientHelloShapingConfig,
+    /// Настройки MTProto-прокси для Telegram
+    pub telegram: TelegramProxyConfig,
 }
 
-impl Default for EngineConfig {
+impl Default for ProxyEngineConfig {
     fn default() -> Self {
         Self {
             buffer_capacity: 2048,
-            tcp_idle_timeout_secs: 60,
+            tcp_idle_timeout_secs: 120,
             connect_timeout_millis: 3000,
             max_concurrent_connections: 200,
             max_session_duration_secs: 300,
             shutdown_grace_period_secs: 5,
             keepalive: KeepaliveConfig::default(),
+            telegram: TelegramProxyConfig::default(),
             dns_resolver: DnsResolverConfig::default(),
             http_fragmentation: HttpFragmentationConfig::default(),
             tls_fragmentation_sni: TlsFragmentationSniConfig::default(),
@@ -433,9 +491,9 @@ impl Default for EngineConfig {
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct Settings {
     /// CLI-аргументы.
-    pub args: CliArgs,
-    /// Тонкие настройки прокси-движка.
-    pub engine: EngineConfig,
+    pub cli_args: CliArgs,
+    /// Параметры работы прокси-движка.
+    pub proxy_engine: ProxyEngineConfig,
 }
 
 impl Settings {
@@ -443,8 +501,8 @@ impl Settings {
         let cli_args = RawCliArgs::parse();
 
         let mut builder = Config::builder().add_source(Config::try_from(&Settings {
-            args: CliArgs::default(),
-            engine: EngineConfig::default(),
+            cli_args: CliArgs::default(),
+            proxy_engine: ProxyEngineConfig::default(),
         })?);
 
         if let Some(ref path) = cli_args.config_path {
@@ -463,13 +521,13 @@ impl Settings {
             .build()?
             .try_deserialize()?;
 
-        let _ = ARGS.set(settings.args.clone());
+        let _ = ARGS.set(settings.cli_args.clone());
 
         Ok(settings)
     }
 
     /// Проверка режима --silent (для макроса)
     pub fn is_silent() -> bool {
-        ARGS.get().is_some_and(|args| args.silent)
+        ARGS.get().is_some_and(|cli_args| cli_args.silent)
     }
 }

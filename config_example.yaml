@@ -1,9 +1,15 @@
 # CliArgs
-args:
-  # IP-адрес прослушивания входящих соединений (IPv4).
+cli_args:
+  # IP-адрес прослушивания входящих соединений HTTP/SOCKS: `IPv4`.
   ip: 127.0.0.1
-  # Порт прослушивания входящих соединений: `0-65535`.
+  # Порт прослушивания входящих соединений HTTP/SOCKS: `0-65535`.
   port: 8080
+  # IP-адрес прослушивания входящих соединений MTProto: `IPv4`.
+  mtp_ip: 127.0.0.1
+  # Порт прослушивания входящих соединений MTProto: `0-65535`.
+  mtp_port: 1443
+  # Включение MTProto-прокси для Telegram: `true`, `false`.
+  mtp_proxy_enabled: false
   # Режим "тишины" (не выводить ASCII-art и информационные сообщения в терминал): `true`, `false`.
   silent: false
   # Уровень детализации логов: `off`, `error`, `warn`, `info`, `debug`, `trace`.
@@ -25,8 +31,8 @@ args:
   # Динамическое изменение отпечатка (fingerprint) TLS-Handshake: `true`, `false`.
   tls_fingerprint_entropy: false
 
-# EngineConfig
-engine:
+# ProxyEngineConfig
+proxy_engine:
   # Размер буфера для чтения HTTP-заголовков и данных (байт).
   buffer_capacity: 2048
   # Лимит конкурентных соединений (защита от исчерпания файловых дескрипторов).
@@ -34,13 +40,13 @@ engine:
   # Максимальное время жизни прокси-сессий (защита от зомби-соединений) (сек).
   max_session_duration_secs: 300
   # Предел неактивности TCP-соединения (сек).
-  tcp_idle_timeout_secs: 60
+  tcp_idle_timeout_secs: 120
   # Тайм-аут на установку исходящего соединения к целевому серверу (race-connect) (мс).
   connect_timeout_millis: 3000
   # Тайм-аут ожидания завершения при остановке сервиса (graceful shutdown) (сек).
   shutdown_grace_period_secs: 5
 
-  # Настройки TCP Keepalive
+  # Настройки TCP-Keepalive
   keepalive:
     # Время простоя (idle) перед отправкой первой проверки (сек).
     time_secs: 15
@@ -49,7 +55,7 @@ engine:
     # Количество неудачных попыток до разрыва соединения.
     retries: 3
 
-  # Настройки DNS Resolver
+  # Настройки DNS-Resolver
   dns_resolver:
     # Количество записей в DNS-кеше.
     cache_size: 1024
@@ -74,7 +80,7 @@ engine:
     # Не доверять локальному системному файл hosts: 'never', 'always', 'auto'.
     use_hosts_file: never
 
-  # Настройки фрагментации HTTP-headers (диапазоны [min, max]) (при --http-split-mode fragment)
+  # Настройки фрагментации HTTP-Headers (диапазоны [min, max]) (при --http-split-mode fragment)
   http_fragmentation:
     # Jitter для первого фрагмента (мс).
     first_jitter_ms: [2, 6]
@@ -119,3 +125,18 @@ engine:
     light_client_hello_delta: [194, 520]
     # Диапазон добавки (дельты) к размеру исходного TLS-ClientHello для тяжелого профиля (байт).
     heavy_client_hello_delta: [780, 1850]
+
+  # Настройки MTProxy для Telegram
+  telegram:
+    # Время жизни кэша (сек).
+    cache_ttl_sec: 300
+    # Тайм-аут прогрева кэша (мс).
+    cache_warmup_timeout_ms: 800
+    # Тайм-аут установки TCP-соединения (мс).
+    tcp_stream_timeout_ms: 2000
+    # Тайм-аут TLS-соединения (мс).
+    tls_stream_timeout_ms: 2000
+    # Тайм-аут WebSocket-соединения (мс).
+    ws_stream_timeout_ms: 2000
+    # Secret для MTProxy (32 hex-символа).
+    secret: "0123456789abcdef0123456789abcdef"

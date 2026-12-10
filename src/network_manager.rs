@@ -1,7 +1,6 @@
-use crate::settings::CliArgs;
-use crate::silent;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::process::Command;
+
 use thiserror::Error;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Networking::WinInet::{
@@ -11,6 +10,9 @@ use windows_sys::Win32::Networking::WinInet::{
 use winreg::RegKey;
 #[cfg(target_os = "windows")]
 use winreg::enums::*;
+
+use crate::settings::CliArgs;
+use crate::silent;
 
 #[derive(Error, Debug)]
 pub enum NetworkError {
@@ -46,14 +48,14 @@ impl NetworkManager {
         };
 
         if enable {
-            silent!("\nProxy setup for [{interface}]");
+            silent!("\nSystem proxy setup for [{interface}]");
             run_cmd(&["-setwebproxy", &interface, proxy_ip, &proxy_port])?;
             silent!(" ├─ HTTP proxy:  [Enabled]");
             run_cmd(&["-setsecurewebproxy", &interface, proxy_ip, &proxy_port])?;
             silent!(" ├─ HTTPS proxy: [Enabled]");
             run_cmd(&["-setsocksfirewallproxy", &interface, proxy_ip, &proxy_port])?;
             silent!(" └─ SOCKS proxy: [Enabled]");
-            silent!("\nPress `CTRL+C` to stop proxy\n");
+            silent!("\nPress `CTRL+C` to stop all proxy\n");
         } else {
             run_cmd(&["-setwebproxystate", &interface, "off"])?;
             run_cmd(&["-setsecurewebproxystate", &interface, "off"])?;
@@ -97,6 +99,7 @@ impl NetworkManager {
             key.set_value("ProxyServer", &proxy_addr)
                 .map_err(|err| NetworkError::CommandFailed(err.to_string()))?;
             silent!(" └─ HTTP/HTTPS/SOCKS proxy: [Enabled]");
+            silent!("\nPress `CTRL+C` to stop all proxy\n");
         } else {
             key.set_value("ProxyEnable", &0u32)
                 .map_err(|err| NetworkError::CommandFailed(err.to_string()))?;
@@ -106,12 +109,6 @@ impl NetworkManager {
         unsafe {
             InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_SETTINGS_CHANGED, std::ptr::null_mut(), 0);
             InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_REFRESH, std::ptr::null_mut(), 0);
-        }
-
-        if enable {
-            silent!("\nPress `CTRL+C` to stop proxy\n");
-        } else {
-            silent!("\n");
         }
 
         Ok(())
@@ -149,7 +146,7 @@ impl NetworkManager {
             silent!(" ├─ HTTP proxy:  [Enabled]");
             silent!(" ├─ HTTPS proxy: [Enabled]");
             silent!(" └─ SOCKS proxy: [Enabled]");
-            silent!("\nPress `CTRL+C` to stop proxy\n");
+            silent!("\nPress `CTRL+C` to stop all proxy\n");
         } else {
             run_gsettings(&["set", "org.gnome.system.proxy", "mode", "none"])?;
             silent!("\nProxy configuration has been [Disabled]\n");
