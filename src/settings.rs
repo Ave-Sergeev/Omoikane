@@ -89,6 +89,16 @@ pub struct RawCliArgs {
     #[serde(skip)]
     pub config_path: Option<std::path::PathBuf>,
 
+    /// Режим "тишины": не выводить ASCII-art (баннер) и информационные сообщения в терминал.
+    #[arg(short = 's', long = "silent", num_args = 0..=1, default_missing_value = "true", value_parser = clap::value_parser!(bool), help_heading = "APP")]
+    #[serde(rename = "cli_args.silent", skip_serializing_if = "Option::is_none")]
+    pub silent: Option<bool>,
+
+    /// Уровень детализации логов: "off", "error", "warn", "info", "debug", "trace".
+    #[arg(short = 'l', long = "log-level", help_heading = "APP")]
+    #[serde(rename = "cli_args.log_level", skip_serializing_if = "Option::is_none")]
+    pub log_level: Option<LogLevel>,
+
     /// IP-адрес для прослушивания `HTTP/SOCKS`.
     #[arg(short = 'i', long = "ip", help_heading = "NETWORK")]
     #[serde(rename = "cli_args.ip", skip_serializing_if = "Option::is_none")]
@@ -110,19 +120,9 @@ pub struct RawCliArgs {
     pub mtp_port: Option<u16>,
 
     /// Включение прокси для `MTProto` (Telegram): "true", "false".
-    #[arg(long = "mtp-proxy-enabled", help_heading = "NETWORK")]
-    #[serde(rename = "cli_args.mtp_proxy_enabled", skip_serializing_if = "Option::is_none")]
-    pub mtp_proxy_enabled: Option<bool>,
-
-    /// Режим "тишины": не выводить ASCII-art (баннер) и информационные сообщения в терминал.
-    #[arg(short = 's', long = "silent", num_args = 0..=1, default_missing_value = "true", value_parser = clap::value_parser!(bool), help_heading = "APP")]
-    #[serde(rename = "cli_args.silent", skip_serializing_if = "Option::is_none")]
-    pub silent: Option<bool>,
-
-    /// Уровень детализации логов: "off", "error", "warn", "info", "debug", "trace".
-    #[arg(short = 'l', long = "log-level", help_heading = "APP")]
-    #[serde(rename = "cli_args.log_level", skip_serializing_if = "Option::is_none")]
-    pub log_level: Option<LogLevel>,
+    #[arg(long = "mtp-proxy", help_heading = "MTPROTO")]
+    #[serde(rename = "cli_args.mtp_proxy", skip_serializing_if = "Option::is_none")]
+    pub mtp_proxy: Option<bool>,
 
     /// Режим работы `DNS`: "plain", "dot" (DNS-over-TLS), "doq" (DNS-over-QUIC), "doh" (DNS-over-HTTPS), "doh3" (DNS-over-HTTP/3).
     #[arg(value_enum, long = "dns-mode", help_heading = "DNS")]
@@ -174,7 +174,7 @@ impl From<RawCliArgs> for CliArgs {
             port: raw.port.unwrap_or(default.port),
             mtp_ip: raw.mtp_ip.unwrap_or(default.mtp_ip),
             mtp_port: raw.mtp_port.unwrap_or(default.mtp_port),
-            mtp_proxy_enabled: raw.mtp_proxy_enabled.unwrap_or(default.mtp_proxy_enabled),
+            mtp_proxy: raw.mtp_proxy.unwrap_or(default.mtp_proxy),
             silent: raw.silent.unwrap_or(default.silent),
             log_level: raw.log_level.unwrap_or(default.log_level),
             dns_mode: raw.dns_mode.unwrap_or(default.dns_mode),
@@ -195,7 +195,7 @@ pub struct CliArgs {
     pub port: u16,
     pub mtp_ip: String,
     pub mtp_port: u16,
-    pub mtp_proxy_enabled: bool,
+    pub mtp_proxy: bool,
     pub silent: bool,
     pub log_level: LogLevel,
     pub dns_mode: DnsMode,
@@ -215,7 +215,7 @@ impl Default for CliArgs {
             port: 8080,
             mtp_ip: "127.0.0.1".into(),
             mtp_port: 1443,
-            mtp_proxy_enabled: false,
+            mtp_proxy: false,
             silent: false,
             log_level: LogLevel::Info,
             dns_mode: DnsMode::Plain,

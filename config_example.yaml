@@ -9,7 +9,7 @@ cli_args:
   # Порт прослушивания входящих соединений MTProto: `0-65535`.
   mtp_port: 1443
   # Включение MTProto-прокси для Telegram: `true`, `false`.
-  mtp_proxy_enabled: false
+  mtp_proxy: false
   # Режим "тишины" (не выводить ASCII-art и информационные сообщения в терминал): `true`, `false`.
   silent: false
   # Уровень детализации логов: `off`, `error`, `warn`, `info`, `debug`, `trace`.

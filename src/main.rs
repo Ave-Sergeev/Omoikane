@@ -71,7 +71,7 @@ async fn main() -> Result<()> {
 
     let listener = bind_listener(&cli_args.ip, cli_args.port, HTTP_SOCKS_LABEL).await?;
 
-    let (tg_mangler, mtproto_listener) = if cli_args.mtp_proxy_enabled {
+    let (tg_mangler, mtproto_listener) = if cli_args.mtp_proxy {
         let mangler = TgMangler::new(&proxy_config.telegram);
 
         let mtp_listener = bind_listener(&cli_args.mtp_ip, cli_args.mtp_port, MTPROTO_LABEL).await?;
@@ -290,7 +290,7 @@ fn display_app_info(args: &CliArgs, proxy_config: &ProxyEngineConfig) {
         }
     }
 
-    let mtp_status = if args.mtp_proxy_enabled { " (Active)" } else { " (N/A)" };
+    let mtp_status = if args.mtp_proxy { " (Active)" } else { " (N/A)" };
     let fingerprint_entropy_display = if args.tls_fingerprint_entropy { "True" } else { "False" };
     let (fake_ttl_mode_display, fake_ttl_value_display) = if matches!(args.tls_split_mode, TlsSplitMode::None) {
         ("N/A".to_string(), "N/A".to_string())
@@ -305,7 +305,7 @@ fn display_app_info(args: &CliArgs, proxy_config: &ProxyEngineConfig) {
         (mode, value)
     };
 
-    let mtp_proxy_uri_display = if args.mtp_proxy_enabled {
+    let mtp_proxy_uri_display = if args.mtp_proxy {
         let uri = TgMangler::apply_proxy_uri(&args.mtp_ip, args.mtp_port, &proxy_config.telegram.secret);
         format!("MTPROTO CONNECT URI: {uri}")
     } else {

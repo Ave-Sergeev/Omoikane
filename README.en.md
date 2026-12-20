@@ -82,11 +82,16 @@ You can view the full list of available flags and their descriptions by running 
 If an argument is not explicitly provided, values from config.yaml or default settings will be used.  
 
 - `APP`
-  - `--ip` - IP address to listen on. (Default: `127.0.0.1`)
-  - `--port` - Port to listen on. (Default: `8080`)
   - `--config` - Path to the configuration file (YAML). (Default: `not set`)
   - `--silent` - Hides the ASCII-art (banner) and informational messages in the terminal: 'true', 'false'. (Default: `false`)
   - `--log-level` - Logging verbosity level: `off`, `error`, `warn`, `info`, `debug`, `trace`. (Default: `info`)
+- `NETWORK`
+  - `--ip` - IPv4 address to listen on for incoming HTTP/SOCKS connections. (Default: `127.0.0.1`)
+  - `--port` - Port to listen on for incoming HTTP/SOCKS connections. (Default: `8080`, range: `0-65535`)
+  - `--mtp-ip` - IPv4 address to listen on for incoming MTProto connections. (Default: `127.0.0.1`)
+  - `--mtp-port` - Port to listen on for incoming MTProto connections. (Default: `1443`, range: `0-65535`)
+- `MTPROTO`
+  - `--mtp-proxy` - Enable MTProto proxy for Telegram: `true`, `false`. (По умолчанию: `false`)
 - `DNS`
   - `--dns-mode` - DNS operation mode: `plain`, `dot`, `doq`, `doh`, `doh3`. (Default: `plain`)
   - `--dns-qtype` - DNS record query type: `ipv4`, `ipv6`, `all`. (Default: `ipv4`)

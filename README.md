@@ -87,11 +87,16 @@ Active Research & PoC 🦀
 Если аргумент не указан явно, используются значения из config.yaml или значения по умолчанию.  
 
 - `APP`
-  - `--ip` - IP-адрес для прослушивания. (По умолчанию: `127.0.0.1`)
-  - `--port` - Порт для прослушивания. (По умолчанию: `8080`)
   - `--config` - Путь к YAML-файлу конфигурации. (По умолчанию: `не указан`)
   - `--silent` - Настройка сокрытия ASCII-art (баннера) и информационных сообщений в терминале: `true`, `false`. (По умолчанию: `false`)
   - `--log-level` - Уровень детализации логов: `off`, `error`, `warn`, `info`, `debug`, `trace`. (По умолчанию: `info`)
+- `NETWORK`
+  - `--ip` - IPv4-адрес прослушивания входящих соединений HTTP/SOCKS. (По умолчанию: `127.0.0.1`)
+  - `--port` - Порт прослушивания входящих соединений HTTP/SOCKS. (По умолчанию: `8080`, диапазон `0-65535`)
+  - `--mtp-ip` - IPv4-адрес прослушивания входящих соединений MTProto. (По умолчанию: `127.0.0.1`)
+  - `--mtp-port` - Порт прослушивания входящих соединений MTProto. (По умолчанию: `1443`, диапазон `0-65535`)
+- `MTPROTO`
+  - `--mtp-proxy` - Включение MTProto-прокси для Telegram: `true`, `false`. (По умолчанию: `false`)
 - `DNS`
   - `--dns-mode` - Режим работы DNS: `plain`, `dot`, `doq`, `doh`, `doh3`. (По умолчанию: `plain`)
   - `--dns-qtype` - Тип запрашиваемых DNS записей: `ipv4`, `ipv6`, `all`. (По умолчанию: `ipv4`)
@@ -123,7 +128,7 @@ Active Research & PoC 🦀
 - **Умеренный режим:**. Включает фрагментацию пакетов, Сloudflare DNS-over-TLS (IPv4) для обхода простых ограничений.
   > ./<path_to_binary_file> --dns-mode dot --dns-provider cloudflare --http-split-mode fragment --tls-split-mode random
 
-- **Максимальный режим:**. Использование Сloudflare DNS-over-HTTPS (IPv4), фрагментации пакетов, кастомной подстройки TTL, изменение fingerprint.
+- **Продвинутый режим:**. Использование Сloudflare DNS-over-HTTPS (IPv4), фрагментации пакетов, кастомной подстройки TTL, изменение fingerprint.
   > ./<path_to_binary_file> --dns-mode doh --dns-provider cloudflare --http-split-mode fragment --tls-split-mode sni --tls-fake-ttl-mode custom --tls-fake-ttl-value 1 --tls-fingerprint-entropy true
 
 - **Режим тонкой настройки:**. Настройки берутся из YAML-файла (образец лежит в корне проекта).
